@@ -5,6 +5,7 @@ import {
     shellRequest,
 } from "../PanelShell/hostApi";
 import {
+    ApiOptions,
     apiDelete,
     apiGetBlob,
     apiGetJson,
@@ -19,6 +20,7 @@ import {
     HookRow,
     InputChoice,
     InstallStatus,
+    Listing,
     PickResult,
     PluginAction,
     PluginDetail,
@@ -102,8 +104,14 @@ export interface PluginsApi {
             params?: Record<string, unknown>): Promise<HookRow>;
     hookSample(id: string, jobId: string,
                on: string): Promise<{run_id: string}>;
+    // The listing (P5b, SHELL): `refresh` asks the host to fetch it again;
+    // an install of a listed plugin follows the zip's install from there.
+    listing(refresh: boolean): Promise<Listing>;
+    startListingInstall(listingId: string): Promise<InstallStatus>;
     openLink(source: "installed", id: string,
              link: "homepage" | "funding"): Promise<void>;
+    // A listing row's GitHub page: the page names the row, never the URL.
+    openListingLink(id: string): Promise<void>;
 }
 
 const BASE = "/api/v1/plugins";
@@ -115,12 +123,15 @@ export const UPLOAD_TIMEOUT_MS = 600000;
 // (contract_1.json describe_timeout_seconds): wait well beyond it.
 export const RELOAD_TIMEOUT_MS = 90000;
 
+// A refresh fetches the listing from the network.
+export const LISTING_TIMEOUT_MS = 30000;
+
 function enc(part: string): string {
     return encodeURIComponent(part);
 }
 
-async function data<T>(path: string): Promise<T> {
-    return (await apiGetJson<{data: T}>(path)).data;
+async function data<T>(path: string, opts?: ApiOptions): Promise<T> {
+    return (await apiGetJson<{data: T}>(path, opts)).data;
 }
 
 export const httpPluginsApi: PluginsApi = {
@@ -179,6 +190,11 @@ export const httpPluginsApi: PluginsApi = {
     },
     startInstall: async (uploadId) => JSON.parse(await apiPost(
         `${BASE}/installs`, {upload_id: uploadId})).data,
+    listing: (refresh) => data<Listing>(
+        `${BASE}/listing${refresh ? "?refresh=1" : ""}`,
+        {timeoutMs: LISTING_TIMEOUT_MS}),
+    startListingInstall: async (listingId) => JSON.parse(await apiPost(
+        `${BASE}/installs`, {listing_id: listingId})).data,
     installStatus: (installId) => data<InstallStatus>(
         `${BASE}/installs/${enc(installId)}`),
     consentInstall: async (installId, consentDigest) => JSON.parse(
@@ -213,6 +229,13 @@ export const httpPluginsApi: PluginsApi = {
     openLink: async (source, id, link) => {
         const result = await shellRequest(
             "openPluginLink", {source, id, link});
+        if (!result.ok) {
+            throw shellRefusal(result.error ?? "failed");
+        }
+    },
+    openListingLink: async (id) => {
+        const result = await shellRequest(
+            "openPluginLink", {source: "listing", id, link: "repo"});
         if (!result.ok) {
             throw shellRefusal(result.error ?? "failed");
         }
