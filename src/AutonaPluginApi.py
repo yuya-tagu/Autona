@@ -106,7 +106,7 @@ from .AutonaApiV1 import (BODY_NONE, CONFLICT, INVALID_ARGUMENT, NOT_FOUND,
 from .core.PluginInputs import ARCHIVE_JOB_ID_PATTERN
 from .core.PluginInstalls import PluginInstallsError
 from .core.PluginJobs import RecordJson
-from .core.PluginListing import KIND_PLUGIN
+from .core.PluginListing import KIND_PLUGIN, ListingRowState
 from .core.PluginSettings import CheckFieldValue
 from .core.PluginTypes import (
     ACTION_FILLS, CONTEXT_ONLY_TYPES, DEV_FOLDER_ID_PATTERN, HOOK_KEY_PATTERN,
@@ -1113,23 +1113,10 @@ def plugin_install_cancel(deps, install_id):
 # ── P5b: the listing ────────────────────────────────────────────────────
 
 def _ListingRowJson(deps, row):
-    """ListingRow (routes_v1.json types). ``installed`` is an installed
-    plugin of the row's id (a dev folder's is not); ``blocked`` is the
-    installed one's block (its version and install.json, PluginInstalls),
-    else the row's own (RowBlocked)."""
-    version, blocked = None, None
-    if row.kind == KIND_PLUGIN:
-        registry = deps.registry
-        plugin = registry.Get(row.id) if registry is not None else None
-        if plugin is not None and plugin.badge != Badge.DEV:
-            manifest = plugin.report.manifest
-            version = manifest.version if manifest is not None else ""
-        installs = deps.installs
-        if version is not None and plugin.badge != Badge.BUILTIN \
-                and installs is not None:
-            blocked = installs.BlockedReason(row.id, version)
-        else:
-            blocked = deps.listing.RowBlockedReason(row)
+    """ListingRow (routes_v1.json types): installed / version / blocked by
+    PluginListing.ListingRowState (openPluginLink refuses by the same)."""
+    version, blocked = ListingRowState(row, deps.listing, deps.registry,
+                                       deps.installs)
     return {"kind": row.kind, "id": row.id, "repo": row.repo,
             "author": row.author, "summary": _TextOut(row.summary),
             "listed_at": row.listed_at, "installed": version is not None,

@@ -154,17 +154,21 @@ class GitHubNetwork:
             headers.update(extra)
         return headers
 
-    def _Step(self) -> None:
+    def _Step(self, cancelled: Optional[Callable[[], bool]] = None) -> None:
         if self._stopping():
             raise NetworkError("stopped")
+        if cancelled is not None and cancelled():
+            raise NetworkError("cancelled")
 
-    def _Open(self, url: str, headers: dict):
+    def _Open(self, url: str, headers: dict,
+              cancelled: Optional[Callable[[], bool]] = None):
         """The response of ``url`` (streamed), the redirects followed and
-        each one checked (AllowedUrl). The caller closes it."""
+        each one checked (AllowedUrl); ``cancelled`` looked at before each
+        request. The caller closes it."""
         for _hop in range(MAX_REDIRECTS + 1):
             if not AllowedUrl(url):
                 raise NetworkError("a host that is not GitHub's")
-            self._Step()
+            self._Step(cancelled)
             response = self._get(url, headers=headers, stream=True,
                                  timeout=TIMEOUT, allow_redirects=False)
             if response.status_code not in _REDIRECTS:
@@ -238,7 +242,11 @@ class GitHubNetwork:
 
     def Download(self, name: str, tag: str, zipName: str, target: str,
                  size: int, progress: Optional[Callable[[int, int], None]]
-                 = None) -> None:
+                 = None, cancelled: Optional[Callable[[], bool]] = None
+                 ) -> None:
+        """``cancelled()`` is looked at as Autona's end is: before each
+        request, each chunk and each retry's pause (a cancel never waits for
+        a retry)."""
         if not (_RepoName(name) and _UrlPart(tag) and _UrlPart(zipName)):
             raise NetworkError("not a release asset")
         if not (isinstance(size, int) and not isinstance(size, bool)
@@ -259,11 +267,12 @@ class GitHubNetwork:
             out.truncate(done)
             out.seek(done)
             while done < size:
-                self._Step()
+                self._Step(cancelled)
                 before = done
                 extra = {"Range": f"bytes={done}-"} if done else None
                 try:
-                    response = self._Open(url, self._Headers(extra=extra))
+                    response = self._Open(url, self._Headers(extra=extra),
+                                          cancelled)
                     try:
                         status = response.status_code
                         if status == 416 and done and not restartedOnce:
@@ -286,7 +295,7 @@ class GitHubNetwork:
                             out.truncate()
                             done = 0
                         for chunk in response.iter_content(_CHUNK):
-                            self._Step()
+                            self._Step(cancelled)
                             if not chunk:
                                 continue
                             if done + len(chunk) > size:
@@ -306,7 +315,7 @@ class GitHubNetwork:
                     raise NetworkError("the download is larger than its "
                                        "release says") from None
                 except requests.RequestException as error:
-                    self._Step()
+                    self._Step(cancelled)
                     idle = 0 if done > before else idle + 1
                     if idle >= DOWNLOAD_RETRIES:
                         raise NetworkError(
@@ -315,6 +324,7 @@ class GitHubNetwork:
                     logger.info(f"Plugin download: resumed "
                                 f"({type(error).__name__})")
                     self._sleep(DOWNLOAD_PAUSE_SECS)
+                    self._Step(cancelled)
             out.flush()
             os.fsync(out.fileno())
 

@@ -1231,6 +1231,51 @@ def test_a_listing_install_hands_its_progress_to_the_download(env):
     assert handed[1] is None
 
 
+def test_a_cancelled_listing_install_stops_before_its_next_step(env):
+    path = _plugin_zip(env.tmp / "a.zip")
+    _release(env, path)
+    with pytest.raises(InstallError) as error:
+        env.installer.PrepareFromListing(REPO_ID, PLUGIN,
+                                         cancelled=lambda: True)
+    assert error.value.code == "stopped"
+    assert env.network.calls == []
+    # Cancelled after the repository's name: no descriptor read.
+    asked = []
+
+    def afterName():
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(InstallError) as error:
+        env.installer.PrepareFromListing(REPO_ID, PLUGIN, cancelled=afterName)
+    assert error.value.code == "stopped"
+    assert [call[0] for call in env.network.calls] == ["RepoName"]
+
+
+def test_a_cancel_during_the_download_keeps_the_part(env):
+    path = _plugin_zip(env.tmp / "a.zip")
+    _release(env, path)
+    state = {"cancelled": False}
+    download = env.network.Download
+
+    def cancelledMidway(name, tag, zipName, target, size, cancelled=None):
+        with open(target, "wb") as file:
+            file.write(b"PK")
+        state["cancelled"] = True
+        assert cancelled is not None and cancelled()
+        raise OSError("cancelled")
+
+    env.network.Download = cancelledMidway
+    with pytest.raises(InstallError) as error:
+        env.installer.PrepareFromListing(
+            REPO_ID, PLUGIN, cancelled=lambda: state["cancelled"])
+    assert error.value.code == "stopped"
+    assert (env.plugins / (PLUGIN + ".part")).exists()
+    # The id's reservation is given back: the next try goes.
+    env.network.Download = download
+    assert env.installer.PrepareFromListing(REPO_ID, PLUGIN).verified
+
+
 def test_a_listing_whose_descriptor_names_another_id_stops(env):
     path = _plugin_zip(env.tmp / "a.zip")
     _release(env, path)

@@ -6,7 +6,9 @@ Where it comes from
 ``LISTING_URL`` (Autona-releases' default branch on
 ``raw.githubusercontent.com``), fetched through ``fetch()`` (GitHubNetwork's
 ``GetBytes``, at most LISTING_MAX_BYTES). A fetch that answers a JSON
-object is the listing: written to ``user_data/plugins/_listing.json``
+object whose ``listed`` and ``blocked`` are both lists is the listing
+(anything else is a failed fetch): written to
+``user_data/plugins/_listing.json``
 (through a fsynced ``.tmp``, replaced), its rows put in place of the ones
 in memory and its blocked rows handed to ``applyBlocklist``
 (PluginInstalls.SetBlocklist). A fetch that fails keeps what is in memory:
@@ -72,7 +74,7 @@ from .PluginInstalls import LISTING_MAX_BYTES
 from .PluginRegistry import GITHUB_REPO
 from .PluginTypes import (AUTHOR_MAX_LENGTH, DESCRIPTION_MAX_LENGTH,
                           OFFICIAL_REPO_IDS, PLUGIN_ID_PATTERN,
-                          RESERVED_ID_PREFIX, BlockEntry, Text)
+                          RESERVED_ID_PREFIX, Badge, BlockEntry, Text)
 
 LISTING_URL = ("https://raw.githubusercontent.com/yuya-tagu/Autona-releases/"
                "main/plugins.json")
@@ -201,7 +203,10 @@ def ParseListed(listing: Any,
 
 def ParseListingBytes(content: Any) -> Optional[Mapping[str, Any]]:
     """plugins.json's object (UTF-8, a BOM accepted, at most
-    LISTING_MAX_BYTES), or None."""
+    LISTING_MAX_BYTES) whose ``listed`` and ``blocked`` are both lists, or
+    None. Anything else (an error page, a truncated or reshaped file) is
+    not a listing: a fetch of it fails, keeping the copy and the blocklist
+    in hand."""
     if not isinstance(content, (bytes, bytearray)) \
             or len(content) > LISTING_MAX_BYTES:
         return None
@@ -209,7 +214,10 @@ def ParseListingBytes(content: Any) -> Optional[Mapping[str, Any]]:
         data = json.loads(bytes(content).decode("utf-8-sig"))
     except ValueError:
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("listed"), list) \
+            or not isinstance(data.get("blocked"), list):
+        return None
+    return data
 
 
 def RowBlocked(row: ListingRow, blocklist: Sequence[BlockEntry]
@@ -227,6 +235,30 @@ def RowBlocked(row: ListingRow, blocklist: Sequence[BlockEntry]
                 entry.versions is None or entry.versions.strip() == "*"):
             return entry
     return None
+
+
+def ListingRowState(row: ListingRow, listing, registry=None, installs=None
+                    ) -> Tuple[Optional[str], Optional[Text]]:
+    """(the installed version or None, the block or None) of a listed row:
+    installed is a plugin of the row's id in ``registry`` (PluginRegistry's
+    ``Get``; the built-in included, a dev folder's not; its version "" when
+    its manifest is unread); the block is the installed one's
+    (``installs.BlockedReason`` by its version and install.json) for an
+    installed non-built-in, else the row's own (``listing.RowBlockedReason``).
+    One rule for the listing route's row and openPluginLink's refusal."""
+    version, blocked = None, None
+    if row.kind != KIND_PLUGIN:
+        return None, None
+    plugin = registry.Get(row.id) if registry is not None else None
+    if plugin is not None and plugin.badge != Badge.DEV:
+        manifest = plugin.report.manifest
+        version = manifest.version if manifest is not None else ""
+    if version is not None and plugin.badge != Badge.BUILTIN \
+            and installs is not None:
+        blocked = installs.BlockedReason(row.id, version)
+    else:
+        blocked = listing.RowBlockedReason(row)
+    return version, blocked or None
 
 
 # ── the listing ─────────────────────────────────────────────────────────
@@ -274,6 +306,8 @@ class PluginListing:
         self._failed = False
         self._lastTry: Optional[float] = None
         self._going = None
+        # A submit in flight (between the floor's check and _going set).
+        self._submitting = False
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -332,7 +366,14 @@ class PluginListing:
         """At launch: the previous copy, else the bundled one, else none --
         its rows in memory and its blocked rows applied (an installed
         plugin it blocks is turned off before anything starts it). Answers
-        the source."""
+        the source. A ``.tmp`` a crashed write left is removed first."""
+        try:
+            os.remove(self._copyPath + ".tmp")
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            logger.warning(f"Plugin listing: a leftover could not be removed "
+                           f"({type(error).__name__})")
         data = self._ReadFile(self._copyPath)
         if data is not None:
             try:
@@ -417,19 +458,27 @@ class PluginListing:
             if self._going is not None and not self._going.done():
                 return self._going
             now = self._monotonic()
-            if self._lastTry is not None \
-                    and now - self._lastTry < REFRESH_FLOOR_SECS:
+            if self._submitting or (
+                    self._lastTry is not None
+                    and now - self._lastTry < REFRESH_FLOOR_SECS):
                 return None
-            self._lastTry = now
+            previous, self._lastTry = self._lastTry, now
+            self._submitting = True
+        future = None
         try:
             future = self._Executor().submit(self._Fetch,
                                              task_name="plugin listing")
         except Exception as error:
             logger.warning(f"Plugin listing: the fetch could not be started "
                            f"({type(error).__name__})")
-            return None
-        with self._lock:
-            self._going = future
+        finally:
+            with self._lock:
+                self._submitting = False
+                if future is None:
+                    # Not tried: the floor does not hold the next asker.
+                    self._lastTry = previous
+                else:
+                    self._going = future
         return future
 
     def _Fetch(self) -> None:

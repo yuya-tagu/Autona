@@ -20,7 +20,7 @@ from src.core import PluginListing as listing_module
 from src.core.PluginListing import (
     BLOCKED_TEXT, LISTING_URL, ListingRow, ParseListed, ParseListingBytes,
     ParseRow, PluginListing, RowBlocked)
-from src.core.PluginTypes import OFFICIAL_REPO_IDS, BlockEntry
+from src.core.PluginTypes import OFFICIAL_REPO_IDS, Badge, BlockEntry
 
 ROOT = Path(__file__).resolve().parents[1]
 OFFICIAL = next(iter(OFFICIAL_REPO_IDS))
@@ -144,7 +144,13 @@ def test_dropped_rows_are_counted_and_a_repeated_id_is_dropped():
 
 
 def test_only_a_json_object_of_the_cap_is_a_listing():
-    assert ParseListingBytes(b'\xef\xbb\xbf{"listed": []}') == {"listed": []}
+    assert ParseListingBytes(b'\xef\xbb\xbf{"listed": [], "blocked": []}') \
+        == {"listed": [], "blocked": []}
+    # listed and blocked both lists, or it is not a listing.
+    for content in (b'{"listed": []}', b'{"blocked": []}', b"{}",
+                    b'{"listed": {}, "blocked": []}',
+                    b'{"listed": [], "blocked": null}'):
+        assert ParseListingBytes(content) is None, content
     assert ParseListingBytes(b"[]") is None
     assert ParseListingBytes(b"{") is None
     assert ParseListingBytes(None) is None
@@ -163,6 +169,46 @@ def test_a_listed_plugin_is_blocked_by_what_is_known_before_its_download():
     assert RowBlocked(row, (byId,)) is byId
     # A version / a zip is the install's to judge, once it is known.
     assert RowBlocked(row, (byVersion, bySha)) is None
+
+
+def test_a_row_s_state_is_the_installed_one_s_else_the_row_s():
+    from types import SimpleNamespace as NS
+
+    row = ParseRow(_plugin())
+    template = ParseRow({"kind": "template", "id": "my-theme",
+                         "repo": "me/theme", "author": "me",
+                         "summary": "A theme", "listed_at": "2026-10-01"})
+
+    class Listing:
+        def RowBlockedReason(self, row):
+            return "row's"
+
+    class Installs:
+        def BlockedReason(self, pluginId, version):
+            return f"installed {version}"
+
+    def registry(badge, manifest=True):
+        plugin = NS(badge=badge, report=NS(
+            manifest=NS(version="1.2.0") if manifest else None))
+        return NS(Get=lambda pluginId: plugin)
+
+    listing, installs = Listing(), Installs()
+    assert listing_module.ListingRowState(
+        row, listing, registry(Badge.MANUAL), installs) == (
+        "1.2.0", "installed 1.2.0")
+    # The built-in: installed, blocked by the row.
+    assert listing_module.ListingRowState(
+        row, listing, registry(Badge.BUILTIN), installs) == ("1.2.0", "row's")
+    # A dev folder's is not installed.
+    assert listing_module.ListingRowState(
+        row, listing, registry(Badge.DEV), installs) == (None, "row's")
+    assert listing_module.ListingRowState(
+        row, listing, registry(Badge.LISTED, manifest=False), installs) == (
+        "", "installed ")
+    assert listing_module.ListingRowState(
+        row, listing, NS(Get=lambda pluginId: None), installs) == (
+        None, "row's")
+    assert listing_module.ListingRowState(template, listing) == (None, None)
 
 
 def test_the_url_is_the_contract_s():
@@ -266,6 +312,48 @@ def test_a_fetch_that_is_not_a_listing_is_a_failure(tmp_path):
     made.LoadLocal()
     assert made.Refresh().failed is True
     assert not copyPath.exists()
+
+
+@pytest.mark.parametrize("fetched", [
+    b"{}", b'{"listed": []}', b'{"listed": [], "blocked": {}}'])
+def test_a_reshaped_fetch_keeps_the_copy_and_the_blocklist(tmp_path,
+                                                           fetched):
+    copy = _bytes(_listing(_plugin(), blocked=[{"repo_id": 5}]))
+    made, applied, copyPath = _make(tmp_path, fetch=lambda: fetched,
+                                    copy=copy)
+    made.LoadLocal()
+    snapshot = made.Refresh()
+    assert snapshot.failed is True and snapshot.source == "copy"
+    assert [row.id for row in snapshot.rows] == ["someone.tool"]
+    assert copyPath.read_bytes() == copy
+    # Applied once, at launch: an empty blocklist never replaced it.
+    assert len(applied) == 1 and applied[0][0].repo_id == 5
+
+
+def test_the_launch_removes_a_crashed_write_s_leftover(tmp_path):
+    made, _applied, copyPath = _make(tmp_path, copy=_bytes(_listing()))
+    leftover = tmp_path / "user_data" / "plugins" / "_listing.json.tmp"
+    leftover.write_bytes(b"half")
+    made.LoadLocal()
+    assert not leftover.exists() and copyPath.exists()
+
+
+def test_a_submit_that_fails_does_not_hold_the_floor(tmp_path):
+    class Refusing(SyncExecutor):
+        def submit(self, fn, *, task_name):
+            if not self.submitted:
+                self.submitted.append(task_name)
+                raise RuntimeError("full")
+            return super().submit(fn, task_name=task_name)
+
+    executor = Refusing()
+    made, _applied, _copy = _make(
+        tmp_path, fetch=lambda: _bytes(_listing(_plugin())),
+        executor=executor)
+    assert made.Refresh().source == "none"
+    # Not tried: the next ask, at once, fetches.
+    assert made.Refresh().source == "network"
+    assert len(executor.submitted) == 2
 
 
 def test_a_copy_not_written_still_puts_the_fetch_in_place(tmp_path,

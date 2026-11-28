@@ -1623,11 +1623,14 @@ class ReleaseNetwork(Protocol):
 
     def Download(self, name: str, tag: str, zipName: str, target: str,
                  size: int, progress: Optional[Callable[[int, int], None]]
-                 = None) -> None:
+                 = None, cancelled: Optional[Callable[[], bool]] = None
+                 ) -> None:
         """``https://github.com/<name>/releases/download/<tag>/<zipName>``
         to ``target`` (``<id>.part``; resumed when it is there), ``size``
-        bytes; ``progress(done, size)`` after each chunk when given (the
-        installer passes it only when it has one)."""
+        bytes; ``progress(done, size)`` after each chunk, and
+        ``cancelled()`` looked at before each request, chunk and retry (a
+        true one raises), when given (the installer passes each only when it
+        has one)."""
 
 
 # What a run's job folder holds (contract_1.json manifest_paths.job_files).

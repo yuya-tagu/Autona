@@ -9,9 +9,10 @@ of a fixed table).
 - ``installed``: the manifest's ``homepage`` / ``funding`` of a plugin the
   registry knows (PluginRegistry.Get). A blocked plugin opens none.
 - ``listing``: ``https://github.com/<repo>`` from the local copy of the
-  listing's row (``repo``, ``owner/name``). The listing arrives in P5b: its
-  lookup is injected (``listingRepo(id) -> "owner/name" | None``) and
-  without one nothing opens.
+  listing's row (``repo``, ``owner/name``). Its lookup is injected
+  (``listingRepo(id) -> "owner/name" | None``: PluginListing.Repo) and
+  without one nothing opens; a row the listing blocks opens none
+  (``listingBlocked(id)``, P5b).
 
 Any other pair (an installed plugin's ``repo``, a listing row's
 ``homepage``) is NO_LINK. Whatever is built is checked again before it is
@@ -97,12 +98,15 @@ def SafeHttpsUrl(url: Any) -> bool:
 
 
 def PluginLinkUrl(source: str, pluginId: str, link: str, *, registry=None,
-                  listingRepo: Optional[ListingRepo] = None
+                  listingRepo: Optional[ListingRepo] = None,
+                  listingBlocked: Optional[Callable[[str], bool]] = None
                   ) -> Tuple[Optional[str], Optional[str]]:
     """``(url, None)`` to open, or ``(None, code)``: NOT_READY (no registry
     / no listing yet), UNKNOWN_PLUGIN, BLOCKED, NO_LINK (not offered, not
     set), BAD_LINK (what was found is not a SafeHttpsUrl). ``registry``:
-    what has PluginRegistry's ``Get(id)``."""
+    what has PluginRegistry's ``Get(id)``. ``listingBlocked(id)``: whether
+    a listing row is blocked (the listing route's ``blocked``); a blocked
+    row opens nothing, as a blocked installed plugin."""
     if link not in _OFFERED.get(source, ()):
         return None, NO_LINK
     if source == "installed":
@@ -123,6 +127,8 @@ def PluginLinkUrl(source: str, pluginId: str, link: str, *, registry=None,
         repo = listingRepo(pluginId)
         if repo is None or repo == "":
             return None, UNKNOWN_PLUGIN
+        if listingBlocked is not None and listingBlocked(pluginId):
+            return None, BLOCKED
         if not (isinstance(repo, str) and GITHUB_REPO.fullmatch(repo)) \
                 or repo.split("/", 1)[1] in (".", ".."):
             return None, BAD_LINK

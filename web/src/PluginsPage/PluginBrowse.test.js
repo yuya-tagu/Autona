@@ -70,11 +70,31 @@ describe("browse", () => {
         const done = screen.getByTestId("plugin-browse-install-taguyan.webhook");
         expect(done.disabled).toBe(true);
         expect(done.textContent).toContain("v1.0.0");
-        // Blocked: the reason, no button.
+        // Blocked: the reason, no install and no GitHub link.
         expect(screen.getByTestId("plugin-browse-row-evil.thing").textContent)
             .toContain("Blocked as unsafe.");
         expect(screen.queryByTestId("plugin-browse-install-evil.thing"))
             .toBeNull();
+        expect(screen.queryByTestId("plugin-browse-link-evil.thing"))
+            .toBeNull();
+    });
+
+    test.each([
+        ["copy", false, "Showing the last copy ("],
+        ["bundled", false, "Showing the listing shipped with Autona."],
+        ["bundled", true, "Could not fetch the listing. Showing the one shipped"],
+        ["network", true, "Showing the last fetch ("],
+        ["none", true, "The listing cannot be read."],
+    ])("the status of a %s listing (failed %s)", async (source, failed,
+                                                        text) => {
+        const api = createMockPluginsApi({listing: {
+            ...MOCK_LISTING, source, failed,
+            fetched_at: source === "bundled" || source === "none"
+                ? null : MOCK_LISTING.fetched_at}});
+        show(api);
+        await screen.findByTestId("plugin-browse-row-acme.hello");
+        expect(screen.getByTestId("plugin-browse-status").textContent)
+            .toContain(text);
     });
 
     test("the GitHub link names the row, not a URL", async () => {

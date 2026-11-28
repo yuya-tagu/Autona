@@ -193,6 +193,18 @@ def test_a_listing_rows_repository():
         "https://github.com/author/plugin.repo", None)
 
 
+def test_a_blocked_listing_row_opens_nothing():
+    # P5b: as a blocked installed plugin, by the listing route's blocked.
+    repos = {"row-1": "author/tool", "row-2": "author/other"}.get
+    blocked = {"row-1"}.__contains__
+    assert PluginLinks.PluginLinkUrl(
+        "listing", "row-1", "repo", listingRepo=repos,
+        listingBlocked=blocked) == (None, PluginLinks.BLOCKED)
+    assert PluginLinks.PluginLinkUrl(
+        "listing", "row-2", "repo", listingRepo=repos,
+        listingBlocked=blocked) == ("https://github.com/author/other", None)
+
+
 @pytest.mark.parametrize("source, id_, link, registry, listing, code", [
     ("installed", "a.b", "homepage", None, None, PluginLinks.NOT_READY),
     ("listing", "a.b", "repo", None, None, PluginLinks.NOT_READY),

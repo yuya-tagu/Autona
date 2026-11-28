@@ -470,6 +470,10 @@ def test_the_validator_requires_the_layout_kit():
         assert f'"Autona/layout/include/{table}"' in text, table
 
 
+# The plugin listing a release ships (check 8; ADR-009 C.5).
+LISTING = "Autona/_internal/assets/plugins.json"
+LISTING_BYTES = b'{"listed": [], "blocked": []}'
+
 _CHECK_5_DRIVER = r"""
 param([string]$Validator, [string]$Dir)
 foreach ($zip in @(Get-ChildItem -LiteralPath $Dir -Filter *.zip | Sort-Object Name)) {
@@ -506,16 +510,18 @@ def test_check_5_of_the_validator_on_synthetic_zips(tmp_path):
             "Autona/layout/include/thumbnail_contract.json",
             "Autona/layout/include/result_contract.json",
             *("Autona/layout/" + p for p in LAYOUT_KIT_FILES),
-            *("Autona/_internal/" + p for p in required)]
+            *("Autona/_internal/" + p for p in required),
+            LISTING]
     zips = tmp_path / "zips"
     zips.mkdir()
     expected = {}
 
-    def case(name, entries, expect, big_mib=0):
+    def case(name, entries, expect, big_mib=0, listing=LISTING_BYTES):
         with zipfile.ZipFile(zips / f"{name}.zip", "w", zipfile.ZIP_DEFLATED,
                              compresslevel=1) as archive:
             for entry in entries:
-                archive.writestr(entry, b"")
+                archive.writestr(entry,
+                                 listing if entry == LISTING else b"")
             if big_mib:
                 with archive.open("Autona/_internal/big.bin", "w") as big:
                     chunk = bytes(1 << 20)
@@ -554,8 +560,13 @@ def test_check_5_of_the_validator_on_synthetic_zips(tmp_path):
             "Autona/user_data/plugins/_listing.json")):
         case(f"plugins_{i}", [*base, entry],
              ("THROW", "installed plugins", entry))
-    case("plugins_named_alike",
-         [*base, "Autona/_internal/assets/plugins.json"], ("OK",))
+    # Check 8 (ADR-009 C.5): the listing shipped with Autona, a listing.
+    fix = "python scripts/fetch_plugins_listing.py"
+    case("listing_missing", [e for e in base if e != LISTING],
+         ("THROW", "lacks the plugin listing", fix))
+    for i, content in enumerate((b"", b"<html>", b"[]", b'{"listed": []}')):
+        case(f"listing_bad_{i}", base,
+             ("THROW", "is not a listing", fix), listing=content)
 
     driver = tmp_path / "driver.ps1"
     driver.write_text(_CHECK_5_DRIVER, encoding="utf-8")
@@ -574,3 +585,38 @@ def test_check_5_of_the_validator_on_synthetic_zips(tmp_path):
         assert got_status == status, (name, message)
         for fragment in fragments:
             assert fragment in message, (name, message)
+
+
+# ── the plugin listing a release ships (ADR-009 C.5) ────────────────────
+
+def _fetch_script():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "fetch_plugins_listing",
+        PROJECT_ROOT / "scripts" / "fetch_plugins_listing.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_listing_fetch_writes_only_a_listing(tmp_path):
+    script = _fetch_script()
+    good = b'{"listed": [], "blocked": []}'
+    assert script.Fetch(lambda: good) == good
+    for bad in (b"<html>", b"{}", b'{"listed": []}',
+                b'{"listed": [], "blocked": {}}'):
+        with pytest.raises(ValueError):
+            script.Fetch(lambda: bad)
+    out = tmp_path / "assets" / "plugins.json"
+    script.Write(good, out)
+    assert out.read_bytes() == good
+    assert not (tmp_path / "assets" / "plugins.json.tmp").exists()
+
+
+def test_the_release_build_fetches_the_listing_before_pyinstaller():
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "build_release.yml"
+                ).read_text(encoding="utf-8")
+    fetch = workflow.index("python scripts/fetch_plugins_listing.py")
+    assert fetch < workflow.index("pyinstaller --noconfirm")
+    spec = SPEC.read_text(encoding="utf-8")
+    assert "('../assets/plugins.json', 'assets')" in spec

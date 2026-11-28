@@ -829,24 +829,40 @@ class PluginInstaller:
 
     def PrepareFromListing(self, repoId: int, listedId: str, *,
                            progress: Optional[Callable[[int, int], None]]
-                           = None) -> PendingInstall:
+                           = None,
+                           cancelled: Optional[Callable[[], bool]] = None
+                           ) -> PendingInstall:
         """C.3 steps 1-4 for a listed plugin (``repoId`` and the listing's
         id). A failed download keeps ``<id>.part`` for the next try (Sweep
         removes it at the next launch). ``progress(done, total)``: the
-        download's bytes, handed to the network's Download. Raises
+        download's bytes; ``cancelled()``: the install was cancelled --
+        looked at before each step and handed to the network's Download
+        (before each request and retry), so a cancel ends the job instead
+        of holding the next install BUSY (InstallError STOPPED). Raises
         InstallError."""
+        def checkCancelled():
+            if cancelled is not None and cancelled():
+                raise InstallError(STOPPED)
+
         _RequireId(listedId)
         if self._network is None or not (_Int(repoId) and repoId > 0):
             raise InstallError(NETWORK_FAILED if self._network is None
                                else INVALID_REQUEST)
+        checkCancelled()
         try:
             name = self._network.RepoName(repoId)
             if not _RepoName(name):
                 raise ValueError("not a repository name")
+        except Exception as error:
+            raise InstallError(NETWORK_FAILED,
+                               detail=type(error).__name__) from None
+        checkCancelled()
+        try:
             descriptor = ParseDescriptor(self._network.LatestDescriptor(name))
         except Exception as error:
             raise InstallError(NETWORK_FAILED,
                                detail=type(error).__name__) from None
+        checkCancelled()
         if descriptor is None or CheckDescriptor(descriptor):
             raise InstallError(BAD_ZIP, (ZipProblem.DESCRIPTOR_INVALID.value,))
         if descriptor["id"] != listedId:
@@ -865,14 +881,22 @@ class PluginInstaller:
             os.makedirs(self.pluginsDir, exist_ok=True)
             self._RequireSpace(descriptor["zip"]["size"])
             try:
-                # Only when asked: a network without the keyword still fits.
-                extra = {"progress": progress} if progress is not None \
-                    else {}
+                # (Inside: a cancel here keeps the .part a past try left.)
+                checkCancelled()
+                # Only when asked: a network without the keywords still
+                # fits.
+                extra = {}
+                if progress is not None:
+                    extra["progress"] = progress
+                if cancelled is not None:
+                    extra["cancelled"] = cancelled
                 self._network.Download(name, descriptor["tag"],
                                        descriptor["zip"]["name"], part,
                                        descriptor["zip"]["size"], **extra)
             except Exception as error:
                 keepPart = True
+                if cancelled is not None and cancelled():
+                    raise InstallError(STOPPED) from None
                 raise InstallError(NETWORK_FAILED,
                                    detail=type(error).__name__) from None
             return self._Stage(part, descriptor, source, verified=True,

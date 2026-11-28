@@ -123,8 +123,9 @@ export const UPLOAD_TIMEOUT_MS = 600000;
 // (contract_1.json describe_timeout_seconds): wait well beyond it.
 export const RELOAD_TIMEOUT_MS = 90000;
 
-// A refresh fetches the listing from the network.
-export const LISTING_TIMEOUT_MS = 30000;
+// A refresh fetches the listing from the network: the host waits for it up
+// to 30 s, so the page waits longer than that for the host's answer.
+export const LISTING_TIMEOUT_MS = 45000;
 
 function enc(part: string): string {
     return encodeURIComponent(part);

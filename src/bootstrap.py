@@ -970,7 +970,8 @@ def bootstrap_gui():
     from .core.ShellPicks import ShellPicks
     AutonaShellOperations.instance.UsePlugins(
         picks=ShellPicks.instance, registry=PluginRegistry.instance,
-        listingRepo=PluginListing.instance.Repo)
+        listingRepo=PluginListing.instance.Repo,
+        listingBlocked=_plugin_listing_row_blocked)
 
     # The plugin routes' artifact reveal (ADR-009 D4), the desktop's: read
     # by plugin_api_deps() when the web server is made
@@ -1137,6 +1138,22 @@ def _plugin_installed_any():
     from .core.PluginTypes import Badge
     return any(entry.badge in (Badge.LISTED, Badge.MANUAL)
                for entry in PluginRegistry.instance.Entries())
+
+
+def _plugin_listing_row_blocked(rowId):
+    """openPluginLink's listingBlocked: whether a listing row is blocked,
+    by the listing route's own rule (PluginListing.ListingRowState: the
+    installed one's block, else the row's)."""
+    from .core.PluginInstalls import PluginInstalls
+    from .core.PluginListing import ListingRowState, PluginListing
+    from .core.PluginRegistry import PluginRegistry
+    row = PluginListing.instance.Row(rowId)
+    if row is None:
+        return False
+    _version, blocked = ListingRowState(row, PluginListing.instance,
+                                        PluginRegistry.instance,
+                                        PluginInstalls.instance)
+    return blocked is not None
 
 
 def _archive_work_dir():

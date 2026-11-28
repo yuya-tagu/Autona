@@ -4,11 +4,11 @@ import os
 
 block_cipher = None
 
-# The plugin listing shipped with Autona (ADR-009 C.5): the release build
-# fetches plugins.json to assets/ first (build_release.yml); it is not in
-# git, so a build without it (a local one) ships none -- the listing is then
-# the fetched copy alone. Read at launch as AutonaResolve's
-# assets/plugins.json, i.e. _internal/assets/ here.
+# The plugin listing shipped with Autona (ADR-009 C.5): every release build
+# runs scripts/fetch_plugins_listing.py first, which writes assets/
+# plugins.json (not in git). A build without it still builds (a dev's), but
+# validate_release_zip.ps1 (check 8) refuses its zip. Read at launch as
+# AutonaResolve's assets/plugins.json, i.e. _internal/assets/ here.
 _LISTING = os.path.join(SPECPATH, '..', 'assets', 'plugins.json')
 _listing_datas = ([('../assets/plugins.json', 'assets')]
                   if os.path.isfile(_LISTING) else [])

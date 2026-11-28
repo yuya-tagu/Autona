@@ -275,6 +275,36 @@ def test_autona_s_end_stops_a_download(tmp_path):
     assert len(get.calls) == 1
 
 
+def test_a_cancel_never_waits_for_a_retry(tmp_path):
+    target = tmp_path / "tool.zip.part"
+    state = {"cancelled": False}
+
+    get = FakeGet(FakeResponse(200, chunks=[b"abc"],
+                               broken=requests.ConnectionError("stalled")),
+                  FakeResponse(200, b"abcdef"))
+    slept = []
+    network = net.GitHubNetwork(lambda: "2.4.0", get=get,
+                                sleep=slept.append)
+    with pytest.raises(net.NetworkError):
+        # Cancelled after the first chunk, while the answer stalls.
+        network.Download("owner/tool", "v1.0.0", "tool.zip", str(target), 6,
+                         progress=lambda done, size: state.update(
+                             cancelled=True),
+                         cancelled=lambda: state["cancelled"])
+    # No pause, no second request; what came is kept for a resume.
+    assert len(get.calls) == 1 and slept == []
+    assert target.read_bytes() == b"abc"
+
+
+def test_a_cancelled_download_makes_no_request(tmp_path):
+    get = FakeGet()
+    with pytest.raises(net.NetworkError):
+        _network(get).Download("owner/tool", "v1.0.0", "tool.zip",
+                               str(tmp_path / "x.part"), 6,
+                               cancelled=lambda: True)
+    assert get.calls == []
+
+
 def test_a_release_asset_that_does_not_fit_a_url_is_never_requested(
         tmp_path):
     get = FakeGet()

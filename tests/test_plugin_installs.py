@@ -119,9 +119,13 @@ class FakeInstaller:
             raise self.prepareError
         return Pending()
 
-    def PrepareFromListing(self, repoId, listedId, *, progress=None):
+    def PrepareFromListing(self, repoId, listedId, *, progress=None,
+                           cancelled=None):
         self.calls.append(("PrepareFromListing", repoId, listedId))
         for step in self.downloadSteps:
+            # As the network's Download: cancelled looked at per chunk.
+            if cancelled():
+                raise InstallError("stopped")
             progress(*step)
             if self.onProgress is not None:
                 self.onProgress()
@@ -442,6 +446,10 @@ def test_a_cancel_ends_a_listing_s_download(env):
     assert status.state is InstallState.CANCELLED
     assert not any(call[0] == "Discard" for call in env.installer.calls
                    if isinstance(call, tuple))
+    # The job ended with the cancel: the next install is not BUSY.
+    env.installer.onProgress = None
+    again = env.installs.StartListingInstall(9, "other.tool")
+    assert again.state is InstallState.PREPARING
 
 
 def test_a_listing_install_is_one_install_at_a_time(env):

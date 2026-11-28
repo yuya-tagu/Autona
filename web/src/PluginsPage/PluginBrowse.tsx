@@ -62,17 +62,30 @@ export default function PluginBrowse({api, language, flow, onError}: {
                 : i18n.t("plugins_link_failed")));
     };
 
+    // Where the rows came from (the host's source) and whether the last
+    // fetch failed.
     const status = () => {
         if (!listing) {
             return null;
         }
-        if (listing.source === "network" && !listing.failed) {
-            return listing.fetched_at
-                ? i18n.t("plugins_browse_fetched", {
-                    time: startedText(listing.fetched_at, language)})
-                : null;
+        const time = listing.fetched_at
+            ? startedText(listing.fetched_at, language) : "";
+        switch (listing.source) {
+        case "network":
+            return listing.failed
+                ? i18n.t("plugins_browse_stale_network", {time})
+                : time ? i18n.t("plugins_browse_fetched", {time}) : null;
+        case "copy":
+            return listing.failed
+                ? i18n.t("plugins_browse_stale")
+                : i18n.t("plugins_browse_copy", {time});
+        case "bundled":
+            return listing.failed
+                ? i18n.t("plugins_browse_stale_bundled")
+                : i18n.t("plugins_browse_bundled");
+        default:
+            return i18n.t("plugins_browse_none");
         }
-        return i18n.t("plugins_browse_stale");
     };
 
     return (
@@ -132,11 +145,15 @@ export default function PluginBrowse({api, language, flow, onError}: {
                                     </Typography>
                                 ) : null}
                             </Box>
-                            <Button size="small"
-                                    data-testid={`plugin-browse-link-${row.id}`}
-                                    onClick={() => openRepo(row)}>
-                                {i18n.t("plugins_browse_github")}
-                            </Button>
+                            {/* A blocked row opens nothing (the host refuses
+                                it too). */}
+                            {!blocked ? (
+                                <Button size="small"
+                                        data-testid={`plugin-browse-link-${row.id}`}
+                                        onClick={() => openRepo(row)}>
+                                    {i18n.t("plugins_browse_github")}
+                                </Button>
+                            ) : null}
                             {row.kind === "plugin" && !blocked ? (
                                 <Button size="small" variant="contained"
                                         data-testid={`plugin-browse-install-${row.id}`}

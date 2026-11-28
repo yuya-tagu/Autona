@@ -526,18 +526,22 @@ class PluginInstalls:
             install, waiting = self._BeginInstallLocked()
 
         def progress(done, total):
-            # A cancel while it downloads ends the download at its next
-            # chunk (the .part is kept for a later install to resume).
             with self._lock:
-                if install.state == InstallState.CANCELLED:
-                    raise InstallError("stopped")
                 if install.state == InstallState.PREPARING:
                     install.progress = (int(done), int(total))
+
+        def cancelled():
+            # A cancel ends the job at its next step, request, chunk or
+            # retry (the .part is kept for a later install to resume): the
+            # next install is not held BUSY by a stalled download.
+            with self._lock:
+                return install.state == InstallState.CANCELLED
 
         return self._Launch(
             install, waiting,
             lambda: self._installer.PrepareFromListing(
-                repoId, listedId, progress=progress), None)
+                repoId, listedId, progress=progress, cancelled=cancelled),
+            None)
 
     def _Prepare(self, install, path, prepare):
         pending, error = None, None
