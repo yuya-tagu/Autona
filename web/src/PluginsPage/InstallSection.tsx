@@ -3,6 +3,7 @@ import {
     Alert,
     Button,
     CircularProgress,
+    LinearProgress,
     Dialog,
     DialogActions,
     DialogContent,
@@ -135,16 +136,27 @@ export function SheetView({sheet, language}: {
     );
 }
 
-export default function InstallSection({api, language, onChanged, onError,
-                                        onDone}: {
+export interface InstallFlow {
+    // A zip is on its way up, or an install is being followed.
+    busy: boolean;
+    uploading: boolean;
+    uploadZip: (file: File) => void;
+    // An install of a listed plugin (P5b): the host fetches the zip.
+    startListing: (listingId: string) => void;
+    // The dialog following the install: rendered once by the page.
+    dialog: React.ReactNode;
+}
+
+// One flow for the page: the zip button and the listing's "Install" start the
+// same install and share the consent dialog (the host holds one at a time).
+export function useInstallFlow({api, language, onChanged, onError, onDone}: {
     api: PluginsApi;
     language: string;
     // The list changed (a plugin was installed).
     onChanged: () => void;
     onError: (text: string) => void;
     onDone: (text: string) => void;
-}) {
-    const input = React.useRef<HTMLInputElement>(null);
+}): InstallFlow {
     const [uploading, setUploading] = React.useState(false);
     const [status, setStatus] = React.useState<InstallStatus | null>(null);
     // A request (consent / cancel) is on its way: the buttons wait.
@@ -215,7 +227,7 @@ export default function InstallSection({api, language, onChanged, onError,
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [state]);
 
-    const upload = async (file: File) => {
+    const uploadZip = async (file: File) => {
         setUploading(true);
         try {
             const {upload_id: uploadId} = await api.uploadZip(file);
@@ -229,13 +241,16 @@ export default function InstallSection({api, language, onChanged, onError,
         }
     };
 
-    const onPicked = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        // The same file can be picked again after this one.
-        event.target.value = "";
-        if (file) {
-            void upload(file);
-        }
+    const startListing = (listingId: string) => {
+        setUploading(true);
+        api.startListingInstall(listingId).then(
+            (next) => setStatus(next),
+            (error) => onError(refusalText(error)),
+        ).finally(() => {
+            if (mounted.current) {
+                setUploading(false);
+            }
+        });
     };
 
     const approve = async () => {
@@ -273,19 +288,8 @@ export default function InstallSection({api, language, onChanged, onError,
     const shown = state === "preparing" || state === "consent"
         || state === "installing" || state === "failed";
 
-    return (
+    const dialog = (
         <>
-            <input ref={input} type="file" hidden accept=".zip,application/zip"
-                   data-testid="plugin-install-input" onChange={onPicked}/>
-            <div>
-                <Button size="small" variant="outlined"
-                        disabled={uploading || status !== null}
-                        data-testid="plugin-install-add"
-                        onClick={() => input.current?.click()}>
-                    {uploading ? i18n.t("plugins_install_uploading")
-                        : i18n.t("plugins_install_add")}
-                </Button>
-            </div>
             <Dialog open={shown} fullWidth maxWidth="sm"
                     onClose={() => {
                         // Never closes by a stray click while it works.
@@ -308,6 +312,16 @@ export default function InstallSection({api, language, onChanged, onError,
                                     : "plugins_install_installing")}
                             </Typography>
                         </Stack>
+                    ) : null}
+                    {state === "preparing" && status?.progress ? (
+                        <LinearProgress
+                            data-testid="plugin-install-progress"
+                            sx={{mt: 1}}
+                            variant={status.progress.total_bytes > 0
+                                ? "determinate" : "indeterminate"}
+                            value={status.progress.total_bytes > 0
+                                ? Math.min(100, 100 * status.progress.done_bytes
+                                    / status.progress.total_bytes) : 0}/>
                     ) : null}
                     {state === "failed" && status?.error ? (
                         <Alert severity="error"
@@ -343,6 +357,13 @@ export default function InstallSection({api, language, onChanged, onError,
                                 <Alert severity="error"
                                        data-testid="plugin-sheet-decision">
                                     {i18n.t(`plugins_sheet_${sheet.decision}`)}
+                                </Alert>
+                            ) : null}
+                            {/* A listed id whose zip is not from the listed repository (C.3) */}
+                            {sheet.listing_mismatch ? (
+                                <Alert severity="error"
+                                       data-testid="plugin-sheet-listing-mismatch">
+                                    {i18n.t("plugins_sheet_listing_mismatch")}
                                 </Alert>
                             ) : null}
                             {!sheet.verified && sheet.source.kind === "manual"
@@ -387,6 +408,36 @@ export default function InstallSection({api, language, onChanged, onError,
                     ) : null}
                 </DialogActions>
             </Dialog>
+        </>
+    );
+    return {
+        busy: uploading || status !== null, uploading,
+        uploadZip: (file) => void uploadZip(file), startListing, dialog};
+}
+
+export default function InstallSection({flow}: {flow: InstallFlow}) {
+    const input = React.useRef<HTMLInputElement>(null);
+    const onPicked = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        // The same file can be picked again after this one.
+        event.target.value = "";
+        if (file) {
+            flow.uploadZip(file);
+        }
+    };
+    return (
+        <>
+            <input ref={input} type="file" hidden accept=".zip,application/zip"
+                   data-testid="plugin-install-input" onChange={onPicked}/>
+            <div>
+                <Button size="small" variant="outlined"
+                        disabled={flow.busy}
+                        data-testid="plugin-install-add"
+                        onClick={() => input.current?.click()}>
+                    {flow.uploading ? i18n.t("plugins_install_uploading")
+                        : i18n.t("plugins_install_add")}
+                </Button>
+            </div>
         </>
     );
 }

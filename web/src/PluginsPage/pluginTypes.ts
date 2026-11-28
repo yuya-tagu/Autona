@@ -231,6 +231,8 @@ export interface ConsentSheet {
     homepage: boolean;
     source: {kind: "github" | "manual"; name: string | null};
     verified: boolean;
+    // A listed id whose zip is not the listed repository's (P5b).
+    listing_mismatch?: boolean;
     sha256: string;
     zip_bytes: number;
     size_bytes: number;
@@ -246,6 +248,8 @@ export interface ConsentSheet {
 export interface InstallStatus {
     install_id: string;
     state: InstallState;
+    // A listed plugin's zip on its way down (P5b); absent / null: not known.
+    progress?: {done_bytes: number; total_bytes: number} | null;
     plugin_id: string | null;
     sheet: ConsentSheet | null;
     error: InstallFailure | null;
@@ -299,4 +303,28 @@ export interface HookRow {
         code: string; message: PluginText; hint?: PluginText | null;
     } | null;
     history: HookHistoryEntry[];
+}
+
+// The listing (ADR-009 D7, P5b): what GET /plugins/listing answers. `blocked`
+// is the reason a listed plugin cannot be installed (a text).
+export const LISTING_SOURCES = ["network", "copy", "bundled", "none"] as const;
+export type ListingSource = typeof LISTING_SOURCES[number];
+
+export interface ListingRow {
+    kind: "plugin" | "template" | "tool";
+    id: string;
+    repo: string;
+    author: string;
+    summary: PluginText;
+    listed_at: string;
+    installed: boolean;
+    version: string | null;
+    blocked: PluginText | null;
+}
+
+export interface Listing {
+    source: ListingSource;
+    fetched_at: string | null;
+    failed: boolean;
+    rows: ListingRow[];
 }

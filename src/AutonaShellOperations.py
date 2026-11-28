@@ -209,13 +209,16 @@ class AutonaShellOperations:
         self._picks = None
         self._registry = None
         self._listingRepo = None
+        self._listingBlocked = None
 
-    def UsePlugins(self, *, picks=None, registry=None, listingRepo=None):
+    def UsePlugins(self, *, picks=None, registry=None, listingRepo=None,
+                   listingBlocked=None):
         """Wire the plugin side of the shell requests (ADR-009 D4): `picks`
         (core's ShellPicks: pickFile and pickFolder for a plugin hold their
         picks there), `registry` (PluginRegistry: openPluginLink's installed
-        plugins) and `listingRepo(id) -> "owner/name" | None`
-        (openPluginLink's listing rows). Each one passed replaces the one
+        plugins), `listingRepo(id) -> "owner/name" | None`
+        (openPluginLink's listing rows) and `listingBlocked(id) -> bool` (a
+        blocked row opens none; P5b). Each one passed replaces the one
         held; one left out (None) stays as it is."""
         if picks is not None:
             self._picks = picks
@@ -223,6 +226,8 @@ class AutonaShellOperations:
             self._registry = registry
         if listingRepo is not None:
             self._listingRepo = listingRepo
+        if listingBlocked is not None:
+            self._listingBlocked = listingBlocked
 
     def UiMounted(self, window):
         """The main window is there (Window.__init__): what shows the SCORE
@@ -564,7 +569,8 @@ class AutonaShellOperations:
             return {"ok": False, "error": "bad_argument"}
         url, refusal = PluginLinks.PluginLinkUrl(
             source, pluginId, link, registry=self._registry,
-            listingRepo=self._listingRepo)
+            listingRepo=self._listingRepo,
+            listingBlocked=self._listingBlocked)
         if refusal is not None:
             logger.info(f"Shell operations - The plugin's {link} link was "
                         f"not opened: {refusal}")

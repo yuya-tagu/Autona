@@ -582,6 +582,8 @@ def bootstrap_core(headless=False):
     from .core.PluginInstaller import PluginInstaller
     from .core.PluginInstalls import PluginInstalls
     from .core.PluginJobs import PluginJobs
+    from .core.PluginListing import LISTING_URL, PluginListing
+    from .core.PluginNetwork import GitHubNetwork
     from .core.PluginRegistry import PluginRegistry
     from .core.PluginRunner import PluginRunner
     from .core.PluginSecrets import PluginSecrets
@@ -590,6 +592,11 @@ def bootstrap_core(headless=False):
     from .core.ShellPicks import ShellPicks
     from .Helpers.AutonaDirHelper import AutonaResolve
     hostVersion = _program_version() or ""
+    # GitHub as the listing's fetch and a listed plugin's download read it
+    # (P5b): https to GitHub's hosts only, its requests ended by the
+    # executor's stopping. Making it opens nothing.
+    pluginNetwork = GitHubNetwork(
+        lambda: hostVersion, stopping=TaskExecutor.instance.stopping.is_set)
     userData = os.path.abspath(USER_DATA_DIR)
     # The golden inputs (docs/plugins/inputs/; a release has them under
     # _internal/): a dev plugin's sample run of a hook (ADR-009 D.6).
@@ -619,7 +626,12 @@ def bootstrap_core(headless=False):
                 or PluginInstaller.instance.IsEnabled(pluginId),
             blockedBy=lambda pluginId, version:
                 PluginInstalls.instance.BlockedReason(pluginId, version)
-                if PluginInstalls.instance is not None else None)
+                if PluginInstalls.instance is not None else None,
+            # The listing's (made below): an installed plugin is "listed"
+            # only when its recorded repository is its listed row's.
+            listedRepoId=lambda pluginId:
+                PluginListing.instance.ListedRepoId(pluginId)
+                if PluginListing.instance is not None else None)
     if PluginInputs.instance is None:
         PluginInputs.instance = PluginInputs(
             outDir="./out", matchLogDir=matchLog.MATCH_LOG_DIR,
@@ -670,7 +682,8 @@ def bootstrap_core(headless=False):
         PluginInstaller.instance = PluginInstaller(
             str(AutonaDirHelper.current_dir), userData,
             registry=PluginRegistry.instance, runner=PluginRunner.instance,
-            hostVersion=hostVersion, secrets=PluginSecrets.instance,
+            hostVersion=hostVersion, network=pluginNetwork,
+            secrets=PluginSecrets.instance,
             hooks=PluginHooks.instance,
             jobs=PluginJobs.instance, workDir=_archive_work_dir,
             isDevId=lambda pluginId: any(
@@ -682,6 +695,21 @@ def bootstrap_core(headless=False):
         PluginInstalls.instance = PluginInstalls(
             PluginInstaller.instance, PluginRegistry.instance,
             jobs=PluginJobs.instance, hooks=PluginHooks.instance)
+    # The listing (P5b, wiring I6): plugins.json's listed and blocked rows,
+    # over the installs (its blocked rows are theirs to apply: SetBlocklist)
+    # and the registry (whether a plugin is installed, read when due); the
+    # registry's badge and openPluginLink read it back. Making it reads
+    # nothing: the local copies are read after the scan, below.
+    from .core.PluginInstalls import (BUNDLED_LISTING, LISTING_COPY,
+                                      LISTING_MAX_BYTES)
+    if PluginListing.instance is None:
+        PluginListing.instance = PluginListing(
+            os.path.join(userData, "plugins", LISTING_COPY),
+            AutonaResolve(BUNDLED_LISTING),
+            fetch=lambda: pluginNetwork.GetBytes(LISTING_URL,
+                                                 LISTING_MAX_BYTES),
+            applyBlocklist=PluginInstalls.instance.SetBlocklist,
+            hasInstalled=_plugin_installed_any)
 
     # The plugins at launch (ADR-009 E.2): every manifest read, nothing
     # started. The scan is a few stats and the built-in's folder walked once
@@ -699,19 +727,15 @@ def bootstrap_core(headless=False):
         PluginRegistry.instance.Scan()
     except Exception:
         logger.opt(exception=True).error("Plugins: the launch's scan failed")
-    # The blocklist in effect (ADR-009 C.4): the listing's previous copy,
-    # else the one shipped with Autona (fetching it is P5b's). A few KB
-    # read here, after the scan: an installed plugin it blocks is turned
-    # off (its hooks too: PluginHooks.Forget, BLOCKED) before anything can
-    # start it.
-    from .core.PluginInstalls import (BUNDLED_LISTING, LISTING_COPY,
-                                      ReadListingBlocklist)
+    # The listing in effect (ADR-009 C.5): its previous copy, else the one
+    # shipped with Autona. A few KB read here, after the scan: an installed
+    # plugin its blocked rows block is turned off (its hooks too:
+    # PluginHooks.Forget, BLOCKED) before anything can start it, and the
+    # listed rows give the list its badges. A fetch (below) replaces it.
     try:
-        PluginInstalls.instance.SetBlocklist(ReadListingBlocklist((
-            os.path.join(userData, "plugins", LISTING_COPY),
-            AutonaResolve(BUNDLED_LISTING))))
+        PluginListing.instance.LoadLocal()
     except Exception:
-        logger.opt(exception=True).error("Plugins: the blocklist failed")
+        logger.opt(exception=True).error("Plugins: the listing failed")
     # The hooks' dispatcher started (the desktop's): the enabled hooks read
     # (each plugin with a hook job's hooks.json -- after the scan, which
     # says which, and the blocklist, which turned a blocked one's off) and
@@ -725,6 +749,19 @@ def bootstrap_core(headless=False):
         except Exception:
             logger.opt(exception=True).error(
                 "Plugins: the hooks could not be started")
+    # The listing's fetches (ADR-009 C.5), the desktop's: once now in the
+    # background (an executor job, not waited for) when an installed plugin
+    # is there, then every 6 hours on its timer. ORDER CONSTRAINT: after
+    # LoadLocal (the copy in place before a fetch replaces it) and the scan
+    # (whether one is installed). The headless shell starts no plugin and
+    # shows no listing (their routes are SHELL), so it stays off the
+    # network: the local copies alone. Each shell's close stops the timer.
+    if not headless:
+        try:
+            PluginListing.instance.Start()
+        except Exception:
+            logger.opt(exception=True).error(
+                "Plugins: the listing's fetches could not be started")
 
     # ORDER CONSTRAINT: the archive clipper's jobs (ADR-006 A1), after
     # SettingsManager (its work folder is archive.work_dir) and the plugin
@@ -924,13 +961,17 @@ def bootstrap_gui():
     # pickFolder for a plugin hold their picks in core's ShellPicks (which
     # PluginSettings and the plugin routes resolve them with), and
     # openPluginLink reads the installed plugins' manifests from the
-    # registry. ORDER CONSTRAINT: after the shell operations (above) and
+    # registry and a listing row's repository from the listing's copy in
+    # hand (P5b). ORDER CONSTRAINT: after the shell operations (above) and
     # bootstrap_core()'s plugin parts; before the window, whose shared view
-    # sends the requests. The listing's lookup comes with the listing (P5b).
+    # sends the requests.
+    from .core.PluginListing import PluginListing
     from .core.PluginRegistry import PluginRegistry
     from .core.ShellPicks import ShellPicks
     AutonaShellOperations.instance.UsePlugins(
-        picks=ShellPicks.instance, registry=PluginRegistry.instance)
+        picks=ShellPicks.instance, registry=PluginRegistry.instance,
+        listingRepo=PluginListing.instance.Repo,
+        listingBlocked=_plugin_listing_row_blocked)
 
     # The plugin routes' artifact reveal (ADR-009 D4), the desktop's: read
     # by plugin_api_deps() when the web server is made
@@ -1012,6 +1053,7 @@ def plugin_api_deps():
     from .core.PluginInputs import PluginInputs
     from .core.PluginInstalls import PluginInstalls
     from .core.PluginJobs import PluginJobs
+    from .core.PluginListing import PluginListing
     from .core.PluginRegistry import PluginRegistry
     from .core.PluginSecrets import PluginSecrets
     from .core.PluginSettings import PluginSettings
@@ -1021,6 +1063,7 @@ def plugin_api_deps():
         registry=PluginRegistry.instance, settings=PluginSettings.instance,
         secrets=PluginSecrets.instance, inputs=PluginInputs.instance,
         jobs=PluginJobs.instance, installs=PluginInstalls.instance,
+        listing=PluginListing.instance,
         hooks=PluginHooks.instance,
         resolvePick=picks.Resolve if picks is not None else None,
         workDir=_archive_work_dir, revealFile=_plugin_reveal_file)
@@ -1086,6 +1129,31 @@ def _plugin_install_source(pluginId):
         return None
     record = PluginInstaller.instance.ReadInstallRecord(pluginId)
     return record.source if record is not None else None
+
+
+def _plugin_installed_any():
+    """The listing's hasInstalled: whether an installed plugin (not the
+    built-in, not a dev folder) is in the registry's list (ADR-009 C.5)."""
+    from .core.PluginRegistry import PluginRegistry
+    from .core.PluginTypes import Badge
+    return any(entry.badge in (Badge.LISTED, Badge.MANUAL)
+               for entry in PluginRegistry.instance.Entries())
+
+
+def _plugin_listing_row_blocked(rowId):
+    """openPluginLink's listingBlocked: whether a listing row is blocked,
+    by the listing route's own rule (PluginListing.ListingRowState: the
+    installed one's block, else the row's)."""
+    from .core.PluginInstalls import PluginInstalls
+    from .core.PluginListing import ListingRowState, PluginListing
+    from .core.PluginRegistry import PluginRegistry
+    row = PluginListing.instance.Row(rowId)
+    if row is None:
+        return False
+    _version, blocked = ListingRowState(row, PluginListing.instance,
+                                        PluginRegistry.instance,
+                                        PluginInstalls.instance)
+    return blocked is not None
 
 
 def _archive_work_dir():

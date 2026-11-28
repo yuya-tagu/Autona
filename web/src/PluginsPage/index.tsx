@@ -18,7 +18,8 @@ import {PluginListItem} from "./pluginTypes";
 import {pluginText, sizeLabel, versionLabel} from "./pluginText";
 import PluginDetailView from "./PluginDetailView";
 import DevSection from "./DevSection";
-import InstallSection from "./InstallSection";
+import InstallSection, {useInstallFlow} from "./InstallSection";
+import PluginBrowse from "./PluginBrowse";
 
 // The generic page "Plugins" (ADR-009 D4): the list of what is installed and,
 // for the one chosen, its settings, jobs, runs, logs and artifacts. The list
@@ -44,6 +45,10 @@ function PluginsContent({api}: {api: PluginsApi}) {
     const onError = React.useCallback((text: string) => {
         showSnackbar(text, "error");
     }, []);
+
+    const flow = useInstallFlow({
+        api, language, onChanged: read, onError,
+        onDone: (text) => showSnackbar(text, "success")});
 
     return (
         <GuideFrame panel="plugins" title={i18n.t("plugins_title")}
@@ -116,15 +121,17 @@ function PluginsContent({api}: {api: PluginsApi}) {
                     ))}
                 </Stack>
                 {shell ? (
-                    <InstallSection api={api} language={language}
-                                    onChanged={read} onError={onError}
-                                    onDone={(text) => showSnackbar(
-                                        text, "success")}/>
+                    <InstallSection flow={flow}/>
                 ) : null}
                 {access === "elsewhere" ? (
                     <Note>{i18n.t("plugins_browser_note")}</Note>
                 ) : null}
             </CardFrame>
+            {shell ? (
+                <PluginBrowse api={api} language={language} flow={flow}
+                              onError={onError}/>
+            ) : null}
+            {shell ? flow.dialog : null}
             {shell && selected ? (
                 <PluginDetailView api={api} id={selected} language={language}
                                   onChanged={read} onError={onError}

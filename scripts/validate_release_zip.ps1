@@ -59,6 +59,19 @@
        overwrite the one the operator installed (another version, maybe a
        format this Autona's page no longer matches).
 
+    7. Plugin check (ADR-009 C.7): nothing under plugins/ or
+       user_data/plugins/ (nor an install's leftovers plugins.part / .new /
+       .old). Installed plugins, their settings, secrets and the listing's
+       copy are the operator's; the update helper copies the zip over the
+       install, so one in it would overwrite theirs. The listing shipped
+       with Autona is _internal/assets/plugins.json, not under these.
+
+    8. Listing check (ADR-009 C.5): _internal/assets/plugins.json is there
+       and is a listing (JSON with listed and blocked). It is the copy a
+       launch reads before its first fetch, its blocked rows in effect from
+       the first launch. It is fetched by scripts/fetch_plugins_listing.py,
+       which every release build runs before pyinstaller.
+
     Run automatically by gen_release.ps1 and publish_release.ps1. When
     publishing manually with `gh release create` (release runbook step 8),
     run this script on the zip first.
@@ -198,6 +211,38 @@ try {
             $sample = ($worker | Select-Object -First 5 | ForEach-Object { $_.FullName }) -join ", "
             throw ("release zip ships the archive clipper's worker (it is installed separately and would overwrite the installed one): {0}" `
                 -f $sample)
+        }
+
+        # Check 7: no installed plugin, nor a plugin's data, in the zip (see
+        # the header). Check 2 drops untracked ones already; this holds even
+        # for tracked ones. Case-insensitive, as Windows resolves it.
+        $plugins = @($entries | Where-Object {
+                $_.FullName -match "^Autona/(user_data/)?plugins(/|\.(part|new|old)(/|$))"
+            })
+        if ($plugins.Count -gt 0) {
+            $sample = ($plugins | Select-Object -First 5 | ForEach-Object { $_.FullName }) -join ", "
+            throw ("release zip ships installed plugins (they are the operator's; the update would overwrite them): {0}" `
+                -f $sample)
+        }
+
+        # Check 8: the plugin listing shipped with Autona (see the header).
+        $listingFix = "run 'python scripts/fetch_plugins_listing.py' before pyinstaller"
+        $listingEntry = $entries | Where-Object {
+            $_.FullName -ieq "Autona/_internal/assets/plugins.json"
+        } | Select-Object -First 1
+        if ($null -eq $listingEntry) {
+            throw ("release zip lacks the plugin listing _internal/assets/plugins.json " `
+                + "(a launch would start with no blocklist): {0}") -f $listingFix
+        }
+        $listingText = $null
+        $reader = New-Object System.IO.StreamReader($listingEntry.Open(), [System.Text.Encoding]::UTF8)
+        try { $listingText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $listing = $null
+        try { $listing = $listingText | ConvertFrom-Json } catch { $listing = $null }
+        if ($null -eq $listing -or $null -eq $listing.PSObject.Properties["listed"] `
+                -or $null -eq $listing.PSObject.Properties["blocked"]) {
+            throw ("release zip's _internal/assets/plugins.json is not a listing " `
+                + "(a JSON object with listed and blocked): {0}") -f $listingFix
         }
 
         # Skip directory placeholder entries (trailing '/').

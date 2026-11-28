@@ -238,19 +238,27 @@ def test_bootstrap_core_steps_and_their_order():
         # the coordinator the routes drive over the installer.
         "PluginInstaller()",
         "PluginInstalls()",
+        # The listing (P5b, I6): over the installs (its blocked rows) and
+        # the registry; making it reads nothing.
+        "PluginListing()",
         # Every manifest read at launch (E.2; 10-30 ms), so the list
         # is whole before the web server serves it; a failure only logs.
         # The plugin routes are added by the web server when it is made
         # (WebServer.__init__: flask after the window), not here.
         "PluginRegistry.instance.Scan()",
-        # The blocklist in effect (C.4: the listing's copy, else the one
-        # shipped), after the scan: a blocked installed plugin is off
-        # before anything can start it.
-        "PluginInstalls.instance.SetBlocklist(...)",
+        # The listing in effect (C.5: its copy, else the one shipped; its
+        # blocked rows applied through the installs' SetBlocklist), after
+        # the scan: a blocked installed plugin is off before anything can
+        # start it.
+        "PluginListing.instance.LoadLocal()",
         # The enabled hooks read and the dispatcher's thread started, after
         # the scan and the blocklist (a blocked plugin's hooks are off),
         # before the match log hands it candidates.
         "PluginHooks.instance.Start()",
+        # The listing's fetches (C.5; the desktop's, `headless` starts
+        # none): after LoadLocal and the scan; once now in the background
+        # if a plugin is installed, then its 6-hour timer.
+        "PluginListing.instance.Start()",
         # The archive clipper's jobs (ADR-006 A1): after the settings and
         # the plugin runner and runs it is given, before the shells' web
         # server; nothing read or probed here.
@@ -360,6 +368,23 @@ def test_both_shells_stop_the_plugin_runs_at_the_archive_s_place(
         "TaskExecutor.instance.shutdown")
     assert calls[jobs][1] == [grace]
     assert calls[runner][1] == ["0.0"]
+
+
+@pytest.mark.parametrize("path, function", [
+    ("src/Autona.py", "closeEvent"),
+    ("src/headless.py", "Shutdown"),
+])
+def test_both_shells_stop_the_listing_s_timer_before_the_tasks(
+        path, function):
+    # ADR-009 C.5 (P5b): the timer stopped after the web server (no refresh
+    # asked any more), before the executor's shutdown (its fetch is a job,
+    # ended by the executor's stopping). The headless shell started none;
+    # stopping it there is a no-op kept for symmetry.
+    calls = [name for name, _args in _calls_in_order(path, function)]
+    assert calls.count("PluginListing.instance.Shutdown") == 1
+    assert calls.index("self.webserver.stop") < calls.index(
+        "PluginListing.instance.Shutdown") < calls.index(
+        "TaskExecutor.instance.shutdown")
 
 
 def test_the_desktop_stops_the_hooks_before_the_plugin_runs():
@@ -717,6 +742,7 @@ from src.core.PluginInputs import PluginInputs
 from src.core.PluginInstaller import PluginInstaller
 from src.core.PluginInstalls import PluginInstalls
 from src.core.PluginJobs import PluginJobs
+from src.core.PluginListing import PluginListing
 from src.core.PluginRegistry import PluginRegistry
 from src.core.PluginRunner import PluginRunner
 from src.core.PluginSecrets import PluginSecrets
@@ -735,7 +761,8 @@ plugins = {
               PluginInputs.instance is not None,
               PluginJobs.instance is not None,
               PluginInstaller.instance is not None,
-              PluginInstalls.instance is not None],
+              PluginInstalls.instance is not None,
+              PluginListing.instance is not None],
     "flask_at_bootstrap": flask_at_bootstrap,
     "api_at_bootstrap": api_at_bootstrap,
     # The work folder is the throwaway one (_runtime's settings.json), so
@@ -750,7 +777,8 @@ plugins = {
              deps.secrets is PluginSecrets.instance,
              deps.inputs is PluginInputs.instance,
              deps.jobs is PluginJobs.instance,
-             deps.installs is PluginInstalls.instance],
+             deps.installs is PluginInstalls.instance,
+             deps.listing is PluginListing.instance],
     # Not this shell's: the reveal and the hooks are the desktop's (D.7:
     # no dispatcher, the match log and the installs told nothing).
     "later": [deps.revealFile, deps.hooks],
@@ -766,6 +794,11 @@ plugins = {
                  PluginInstalls.instance._installer
                  is PluginInstaller.instance,
                  PluginInstalls.instance.Blocklist() == ()],
+    # The listing (P5b): this shell starts no fetch (no timer thread, no
+    # job); what it holds is a local copy or nothing, never the network's.
+    "listing": [PluginListing.instance.Snapshot().source != "network",
+                not any(t.name == "AutonaPluginListing"
+                        for t in threading.enumerate())],
     # One pick resolver, the shell's picks (L10): the settings', the
     # routes' (a folder field, a run's params, the dev folder to add).
     "pick": [deps.resolvePick("folder", picked) == os.path.abspath("picked"),
@@ -880,6 +913,7 @@ def test_bootstrap_core_runs_under_a_bare_qcoreapplication(tmp_path):
     assert plugins["later"] == [None, None]
     assert plugins["no_hooks"] == [True] * 5
     assert plugins["installs"] == [True, True, True]
+    assert plugins["listing"] == [True, True]
     assert plugins["pick"] == [True, None, None]
     assert plugins["same_pick"] is True
     assert plugins["user_data"] == [True]

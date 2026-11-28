@@ -121,6 +121,8 @@ release-windows.zip
 
 # Vestigial data file from removed stage-strike feature (do not track)
 assets/rulesets.json
+# The plugin listing the release build fetches (ADR-009 C.5); never committed
+assets/plugins.json
 
 # Game assets (character/stage images) are copyrighted by their respective
 # rights holders and are NOT distributed. Users obtain them via

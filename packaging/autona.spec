@@ -1,6 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+
 block_cipher = None
+
+# The plugin listing shipped with Autona (ADR-009 C.5): every release build
+# runs scripts/fetch_plugins_listing.py first, which writes assets/
+# plugins.json (not in git). A build without it still builds (a dev's), but
+# validate_release_zip.ps1 (check 8) refuses its zip. Read at launch as
+# AutonaResolve's assets/plugins.json, i.e. _internal/assets/ here.
+_LISTING = os.path.join(SPECPATH, '..', 'assets', 'plugins.json')
+_listing_datas = ([('../assets/plugins.json', 'assets')]
+                  if os.path.isfile(_LISTING) else [])
 
 a = Analysis(
     ['../main.py'],
@@ -22,7 +33,7 @@ a = Analysis(
         # sample input' of a hook (ADR-009 D.6) reads them through
         # AutonaResolve (src/bootstrap.py PLUGIN_SAMPLES_DIR).
         ('../docs/plugins/inputs/*', 'docs/plugins/inputs')
-    ],
+    ] + _listing_datas,
     hookspath=[],
     runtime_hooks=[],
     # Packages that only enter the graph through optional, try/ImportError-

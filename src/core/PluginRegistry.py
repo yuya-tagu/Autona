@@ -52,6 +52,13 @@ needs_settings (``settingsMissing``), else ready. The blocklist, the
 enables, the installs' sources, the runs and the settings belong to other
 parts: they are injected callables, called outside this registry's lock.
 
+The badge of an installed plugin is also computed when asked: with
+``listedRepoId`` given (the listing's, P5b), ``listed`` only when
+install.json's source is ``github`` and the listing's plugin row of the
+same id has that repo_id; anything else installed -- ``github`` but not
+listed (or listed from another repository), ``manual`` -- is ``manual``.
+Without it a ``github`` source is ``listed`` (the source alone).
+
 ``describe`` runs only through the injected ``describe`` callable
 (``PluginRunner.Describe``'s shape) and only on ``Reload`` of a dev plugin;
 nothing starts at launch. Results live in memory for the same folder, id
@@ -321,6 +328,9 @@ class PluginRegistry:
     - ``isRunning(pluginId) -> bool``: default False;
     - ``settingsMissing(pluginId, manifest, *, dev) -> Sequence[str]``:
       PluginSettings.Missing. Default: none;
+    - ``listedRepoId(pluginId) -> Optional[int]``: the listing's plugin
+      row's repo_id for the id (the badge, module docstring). Default:
+      none given -- a ``github`` source is listed;
     - ``builtinVersion() -> Optional[str]``: the vodsplit worker's version
       the archive page last probed, asked each time the built-in is read
       (Get / Entries), not only at a scan. Default: unknown ("");
@@ -338,6 +348,7 @@ class PluginRegistry:
                  isEnabled: Optional[Callable[[str], bool]] = None,
                  isRunning: Optional[Callable[[str], bool]] = None,
                  settingsMissing: Optional[Callable[..., Sequence[str]]] = None,
+                 listedRepoId: Optional[Callable[[str], Optional[int]]] = None,
                  builtinVersion: Optional[Callable[[], Optional[str]]] = None,
                  environ: Optional[Callable[[], Mapping[str, str]]] = None,
                  which: Optional[Callable[[str], Optional[str]]] = None,
@@ -351,6 +362,7 @@ class PluginRegistry:
         self._isEnabled = isEnabled or (lambda _id: True)
         self._isRunning = isRunning or (lambda _id: False)
         self._settingsMissing = settingsMissing or (lambda *_a, **_k: ())
+        self._listedRepoId = listedRepoId
         self._builtinVersion = builtinVersion or (lambda: "")
         self._environ = environ or (lambda: os.environ)
         self._which = which or shutil.which
@@ -368,6 +380,9 @@ class PluginRegistry:
         self._refused: Tuple[Tuple[str, Tuple[ManifestProblem, ...]], ...] = ()
         # id -> RegisteredPlugin (state is computed when asked), in order.
         self._plugins: Dict[str, RegisteredPlugin] = {}
+        # An installed plugin's install.json source, read at the scan (its
+        # badge is computed when asked from it and the listing).
+        self._sources: Dict[str, InstallSource] = {}
         self._devFolders: Tuple[DevFolder, ...] = ()
         self._devProblems: Dict[str, Tuple[ManifestProblem, ...]] = {}
         # normcase(folder) -> (id, version, DescribeResult)
@@ -947,6 +962,7 @@ class PluginRegistry:
 
     def _ScanLocked(self):
         plugins: Dict[str, RegisteredPlugin] = {}
+        sources: Dict[str, InstallSource] = {}
         refused: List[Tuple[str, Tuple[ManifestProblem, ...]]] = []
         builtin = self._Builtin()
         plugins[builtin.id] = builtin
@@ -974,6 +990,7 @@ class PluginRegistry:
                 name, folder, Badge.LISTED if source.kind == InstallSourceKind.GITHUB
                 else Badge.MANUAL,
                 report)
+            sources[name] = source
 
         folders, active, devPlugins, devProblems = self._ScanDev(plugins)
         plugins.update(devPlugins)
@@ -982,6 +999,7 @@ class PluginRegistry:
                            for p in devProblems.get(folder.id, ()))]
         with self._lock:
             self._plugins = plugins
+            self._sources = sources
             self._devFolders = folders
             self._activeDevIds = active
             self._devProblems = devProblems
@@ -1176,6 +1194,9 @@ class PluginRegistry:
                 plugin = dataclasses.replace(plugin, report=dataclasses.replace(
                     plugin.report, manifest=dataclasses.replace(
                         plugin.report.manifest, version=version)))
+        if plugin.badge in (Badge.LISTED, Badge.MANUAL) \
+                and self._listedRepoId is not None:
+            plugin = dataclasses.replace(plugin, badge=self._Badge(plugin.id))
         report, manifest = plugin.report, plugin.report.manifest
         applies = set()
         blocked = None
@@ -1207,6 +1228,17 @@ class PluginRegistry:
                      PluginState.READY)
         return dataclasses.replace(plugin, state=state, enabled=enabled,
                                    blocked_reason=blocked, describe=describe)
+
+    def _Badge(self, pluginId):
+        """An installed plugin's badge now (the module docstring)."""
+        with self._lock:
+            source = self._sources.get(pluginId)
+        if source is None or source.kind != InstallSourceKind.GITHUB \
+                or source.repo_id is None:
+            return Badge.MANUAL
+        listed = self._Call(self._listedRepoId, None, pluginId)
+        return Badge.LISTED if listed is not None \
+            and listed == source.repo_id else Badge.MANUAL
 
     def _Snapshot(self):
         with self._lock:

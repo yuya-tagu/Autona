@@ -173,6 +173,7 @@ class HeadlessShell:
         from .core.ArchiveJobService import ArchiveJobService
         from .core.MatchLogService import MatchLogService
         from .core.PluginJobs import PluginJobs
+        from .core.PluginListing import PluginListing
         from .core.PluginRunner import PluginRunner
         from .core.PluginTypes import SHUTDOWN_GRACE_SECONDS
         from .core.StateManager import StateManager
@@ -183,6 +184,14 @@ class HeadlessShell:
             try:
                 # Short: a console close leaves about five seconds in all.
                 self.webserver.stop(2.0)
+            except Exception:
+                logger.error(traceback.format_exc())
+        # The plugin listing's timer (ADR-009 C.5): never started headless
+        # (no fetch here), so this returns at once; called all the same, at
+        # the plugins' place, as the desktop's close does.
+        if PluginListing.instance is not None:
+            try:
+                PluginListing.instance.Shutdown(0.5)
             except Exception:
                 logger.error(traceback.format_exc())
         # The archive clipper's worker (ADR-006 A1), after the server (no

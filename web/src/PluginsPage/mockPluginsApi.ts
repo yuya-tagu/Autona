@@ -4,6 +4,7 @@ import {
     DevState,
     HookRow,
     InstallStatus,
+    Listing,
     PluginDetail,
     PluginListItem,
     PluginRun,
@@ -85,6 +86,30 @@ const DEV: PluginDetail = {
     jobs: [WEBHOOK.jobs[1]],
 };
 
+// The mock listing: two plugins (one already installed), a template, a
+// blocked one.
+export const MOCK_LISTING: Listing = {
+    source: "network", fetched_at: "2026-11-28T09:00:00+09:00", failed: false,
+    rows: [
+        {kind: "plugin", id: "acme.hello", repo: "acme/autona-hello",
+         author: "acme", summary: {ja: "あいさつを送る", en: "Says hello"},
+         listed_at: "2026-11-20", installed: false, version: null,
+         blocked: null},
+        {kind: "plugin", id: "taguyan.webhook", repo: "taguyan/webhook",
+         author: "taguyan", summary: "Webhook post",
+         listed_at: "2026-11-10", installed: true, version: "1.0.0",
+         blocked: null},
+        {kind: "template", id: "acme.starter", repo: "acme/starter",
+         author: "acme", summary: {ja: "雛形", en: "A starter template"},
+         listed_at: "2026-11-12", installed: false, version: null,
+         blocked: null},
+        {kind: "plugin", id: "evil.thing", repo: "evil/thing", author: "evil",
+         summary: "Bad one", listed_at: "2026-11-01", installed: false,
+         version: null,
+         blocked: {ja: "安全でないため遮断されています。",
+                   en: "Blocked as unsafe."}},
+    ]};
+
 function clone<T>(value: T): T {
     return JSON.parse(JSON.stringify(value));
 }
@@ -110,7 +135,7 @@ export const MOCK_SHEET: ConsentSheet = {
 
 export function createMockPluginsApi(
     options: {runningReads?: number; installReads?: number;
-              sheet?: ConsentSheet} = {}): PluginsApi {
+              sheet?: ConsentSheet; listing?: Listing} = {}): PluginsApi {
     const installReads = options.installReads ?? 1;
     const sheet = options.sheet ?? MOCK_SHEET;
     let install: {status: InstallStatus; reads: number} | null = null;
@@ -231,6 +256,18 @@ export function createMockPluginsApi(
         reload: async () => undefined,
         uploadZip: async () => ({upload_id: "up-1", expires_in_sec: 600}),
         dropUpload: async () => undefined,
+        listing: async () => clone(options.listing ?? MOCK_LISTING),
+        startListingInstall: async (listingId) => {
+            if (!(options.listing ?? MOCK_LISTING).rows.some(
+                (r) => r.id === listingId && r.kind === "plugin")) {
+                throw Object.assign(new Error("not found"), {status: 404});
+            }
+            install = {reads: 0, status: {
+                install_id: "in-1", state: "preparing", plugin_id: null,
+                sheet: null, error: null,
+                progress: {done_bytes: 1024, total_bytes: 4096}}};
+            return install.status;
+        },
         startInstall: async () => {
             install = {reads: 0, status: {
                 install_id: "in-1", state: "preparing", plugin_id: null,
@@ -337,5 +374,6 @@ export function createMockPluginsApi(
             return {run_id: runId};
         },
         openLink: async () => undefined,
+        openListingLink: async () => undefined,
     };
 }
