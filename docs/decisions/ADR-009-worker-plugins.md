@@ -4,6 +4,8 @@
 
 Accepted（2026-11-26 オーナー承認。末尾の論点 1〜3 はすべて推奨案 A を採用）
 
+実装（2026-11-28）: P1〜P3・P5a・P5b・P6・P7 を配線済み（#399〜#408）。公式プラグイン `taguyan.webhook`（yuya-tagu/autona-webhook）を掲載。P4（SDK・雛形・文書の公開）は未着手。
+
 ADR-007 のうち「第三者の実行ファイルを Autona が起動する汎用のワーカー登録は作らない」の部分だけを置き換える（ADR-007 のほかの決定は変えない）。
 
 README の規則に従い ADR-007 の本文は直さない。README の一覧の ADR-007 の Status 欄を「Accepted（一部 Superseded by ADR-009）」にした。
