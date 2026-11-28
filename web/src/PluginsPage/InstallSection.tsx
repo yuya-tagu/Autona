@@ -143,6 +143,8 @@ export interface InstallFlow {
     uploadZip: (file: File) => void;
     // An install of a listed plugin (P5b): the host fetches the zip.
     startListing: (listingId: string) => void;
+    // An update of an installed plugin (P6): the same flow and dialog.
+    startUpdate: (pluginId: string) => void;
     // The dialog following the install: rendered once by the page.
     dialog: React.ReactNode;
 }
@@ -244,6 +246,18 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
     const startListing = (listingId: string) => {
         setUploading(true);
         api.startListingInstall(listingId).then(
+            (next) => setStatus(next),
+            (error) => onError(refusalText(error)),
+        ).finally(() => {
+            if (mounted.current) {
+                setUploading(false);
+            }
+        });
+    };
+
+    const startUpdate = (pluginId: string) => {
+        setUploading(true);
+        api.startUpdate(pluginId).then(
             (next) => setStatus(next),
             (error) => onError(refusalText(error)),
         ).finally(() => {
@@ -412,7 +426,7 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
     );
     return {
         busy: uploading || status !== null, uploading,
-        uploadZip: (file) => void uploadZip(file), startListing, dialog};
+        uploadZip: (file) => void uploadZip(file), startListing, startUpdate, dialog};
 }
 
 export default function InstallSection({flow}: {flow: InstallFlow}) {

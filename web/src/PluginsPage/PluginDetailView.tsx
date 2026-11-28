@@ -26,6 +26,7 @@ import {
     initialValues,
     validateAll,
 } from "./formFields";
+import {InstallFlow} from "./InstallSection";
 import RunView, {
     pickErrorText,
     refusalText,
@@ -285,11 +286,15 @@ function Declared({plugin, language}: {
     );
 }
 
-export default function PluginDetailView({api, id, language, onChanged,
-                                          onRemoved, onError}: {
+export default function PluginDetailView({api, id, language, flow, reloadKey,
+                                          onChanged, onRemoved, onError}: {
     api: PluginsApi;
     id: string;
     language: string;
+    // The page's install flow: "update" starts one (P6).
+    flow: InstallFlow;
+    // Bumped when an install / update ended: the detail reads again.
+    reloadKey: number;
     // The list's row may have changed (state, size).
     onChanged: () => void;
     // The plugin was removed: the page leaves it.
@@ -363,6 +368,15 @@ export default function PluginDetailView({api, id, language, onChanged,
             runsSeq.current += 1;
         };
     }, [id, read, readRuns]);
+
+    const firstKey = React.useRef(reloadKey);
+    React.useEffect(() => {
+        if (reloadKey !== firstKey.current) {
+            firstKey.current = reloadKey;
+            void read();
+            readRuns();
+        }
+    }, [reloadKey, read, readRuns]);
 
     const ended = React.useCallback(() => {
         readRuns();
@@ -454,6 +468,19 @@ export default function PluginDetailView({api, id, language, onChanged,
                                 data-testid="plugin-reload"
                                 onClick={reload}>
                             {i18n.t("plugins_reload")}
+                        </Button>
+                    ) : null}
+                    {plugin.update ? (
+                        <Button size="small" variant="contained"
+                                data-testid="plugin-update"
+                                disabled={flow.busy
+                                    || plugin.state === "running"}
+                                onClick={() => flow.startUpdate(id)}>
+                            {plugin.state === "running"
+                                ? i18n.t("plugins_update_running")
+                                : i18n.t("plugins_update_to", {
+                                    version: versionLabel(
+                                        plugin.update.latest)})}
                         </Button>
                     ) : null}
                     {canManage(plugin) ? (

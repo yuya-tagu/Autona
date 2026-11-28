@@ -10,6 +10,7 @@ import {
     PluginRun,
     RemovalInfo,
     RunRequest,
+    UpdateCheck,
 } from "./pluginTypes";
 
 // An in-memory PluginsApi for developing the page before the host's routes
@@ -133,9 +134,17 @@ export const MOCK_SHEET: ConsentSheet = {
                   autona_api: "none"},
     settings: [], jobs: []};
 
+// One update (the webhook 1.0.0 -> 1.1.0) and one plugin that could not be
+// checked.
+export const MOCK_UPDATES: UpdateCheck = {
+    checked_at: "2026-11-28T09:00:00+09:00", checking: false,
+    updates: [{id: "taguyan.webhook", version: "1.0.0", latest: "1.1.0"}],
+    failed: ["me.sandbox"]};
+
 export function createMockPluginsApi(
     options: {runningReads?: number; installReads?: number;
-              sheet?: ConsentSheet; listing?: Listing} = {}): PluginsApi {
+              sheet?: ConsentSheet; listing?: Listing;
+              updates?: UpdateCheck} = {}): PluginsApi {
     const installReads = options.installReads ?? 1;
     const sheet = options.sheet ?? MOCK_SHEET;
     let install: {status: InstallStatus; reads: number} | null = null;
@@ -170,7 +179,13 @@ export function createMockPluginsApi(
     return {
         list: async () => [...details.values()].map(listItem),
         iconUrl: (id) => `mock-icon:${id}`,
-        detail: async (id) => clone(need(id)),
+        detail: async (id) => {
+            const found = clone(need(id));
+            const latest = (options.updates ?? MOCK_UPDATES).updates.find(
+                (u) => u.id === id);
+            found.update = latest ? {latest: latest.latest} : null;
+            return found;
+        },
         saveSettings: async (id, values) => {
             const detail = need(id);
             for (const [key, value] of Object.entries(values)) {
@@ -266,6 +281,14 @@ export function createMockPluginsApi(
                 install_id: "in-1", state: "preparing", plugin_id: null,
                 sheet: null, error: null,
                 progress: {done_bytes: 1024, total_bytes: 4096}}};
+            return install.status;
+        },
+        checkUpdates: async () => clone(options.updates ?? MOCK_UPDATES),
+        startUpdate: async (pluginId) => {
+            need(pluginId);
+            install = {reads: 0, status: {
+                install_id: "in-1", state: "preparing", plugin_id: pluginId,
+                sheet: null, error: null}};
             return install.status;
         },
         startInstall: async () => {

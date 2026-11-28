@@ -29,6 +29,7 @@ import {
     RemovalInfo,
     RemoveBody,
     RunRequest,
+    UpdateCheck,
     UploadAnswer,
 } from "./pluginTypes";
 
@@ -112,6 +113,10 @@ export interface PluginsApi {
              link: "homepage" | "funding"): Promise<void>;
     // A listing row's GitHub page: the page names the row, never the URL.
     openListingLink(id: string): Promise<void>;
+    // Updates (P6, SHELL): the check (`force` skips the host's cache) and an
+    // update install of an installed plugin (same flow as an install).
+    checkUpdates(force: boolean): Promise<UpdateCheck>;
+    startUpdate(pluginId: string): Promise<InstallStatus>;
 }
 
 const BASE = "/api/v1/plugins";
@@ -126,6 +131,9 @@ export const RELOAD_TIMEOUT_MS = 90000;
 // A refresh fetches the listing from the network: the host waits for it up
 // to 30 s, so the page waits longer than that for the host's answer.
 export const LISTING_TIMEOUT_MS = 45000;
+
+// The check fetches the listing: the host waits up to 30 s for it.
+export const UPDATE_CHECK_TIMEOUT_MS = 45000;
 
 function enc(part: string): string {
     return encodeURIComponent(part);
@@ -196,6 +204,11 @@ export const httpPluginsApi: PluginsApi = {
         {timeoutMs: LISTING_TIMEOUT_MS}),
     startListingInstall: async (listingId) => JSON.parse(await apiPost(
         `${BASE}/installs`, {listing_id: listingId})).data,
+    startUpdate: async (pluginId) => JSON.parse(await apiPost(
+        `${BASE}/installs`, {update: pluginId})).data,
+    checkUpdates: async (force) => JSON.parse(await apiPost(
+        `${BASE}:checkUpdates`, {force},
+        {timeoutMs: UPDATE_CHECK_TIMEOUT_MS})).data,
     installStatus: (installId) => data<InstallStatus>(
         `${BASE}/installs/${enc(installId)}`),
     consentInstall: async (installId, consentDigest) => JSON.parse(
