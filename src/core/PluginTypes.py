@@ -142,6 +142,8 @@ ZIP_MAX_ENTRIES = 50000
 INSTALLED_PATH_MAX_LENGTH = 259
 BLOCKLIST_REFRESH_SECONDS = 6 * 3600
 UPDATE_CHECK_MIN_INTERVAL_SECONDS = 6 * 3600
+# A forced update check (the page's button) is still one a minute at most.
+UPDATE_CHECK_FLOOR_SECONDS = 60
 
 
 # ── environment (contract_1.json "environment") ─────────────────────────
@@ -546,6 +548,7 @@ INSTALL_ERROR_REASONS: Mapping[str, StartRefusal] = MappingProxyType({
     "builtin": StartRefusal.INVALID_REQUEST,
     "refuse_dev_id": StartRefusal.ID_TAKEN,
     "refuse_reserved": StartRefusal.INCOMPATIBLE,
+    "no_update": StartRefusal.NOT_FOUND,
     "failed": StartRefusal.UNAVAILABLE,
 })
 
@@ -1559,6 +1562,12 @@ class PluginInstalls(Protocol):
         """Prepare a listed plugin's install (a TaskExecutor job:
         PluginInstaller.PrepareFromListing): PREPARING, with the download's
         ``progress``."""
+
+    def StartUpdate(self, pluginId: str) -> InstallStatus:
+        """Prepare an update of an installed plugin from GitHub (P6): its
+        recorded repository's latest release, as a listing install that
+        fails no_update unless that release is above the installed
+        version. BUSY while a run of it goes."""
 
     def Status(self, installId: str) -> InstallStatus:
         """The install's state."""

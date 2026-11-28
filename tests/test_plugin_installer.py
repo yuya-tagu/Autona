@@ -21,7 +21,7 @@ from loguru import logger
 from src.core import PluginInstaller as installer_module
 from src.core.PluginInstaller import (
     BAD_ZIP, BLOCKED, BUILTIN, DESCRIBE_FAILED, DISK_FULL, EXTRACT_FAILED,
-    IN_PROGRESS, MANIFEST_CHANGED, MANIFEST_INVALID, NETWORK_FAILED, NOT_FOUND, NOT_PENDING,
+    IN_PROGRESS, MANIFEST_CHANGED, MANIFEST_INVALID, NETWORK_FAILED, NOT_FOUND, NOT_PENDING, NO_UPDATE,
     RUNNING, SECRETS_FAILED, SWAP_FAILED, BlockedBy, CheckDescriptor,
     ConsentDigest, DecideSource, InstallError, ParseBlocklist,
     PluginInstaller, VersionMatches)
@@ -1359,6 +1359,53 @@ def test_another_repository_over_an_install_is_a_new_install(env):
     assert pending.needs_consent
     env.installer.Commit(pending)
     assert env.secrets.forgotten == [(PLUGIN, False)]
+
+
+def test_an_update_from_the_recorded_repository_keeps_what_is_set(env):
+    # P6: the update's way (requireNewer) over a listing install -- the same
+    # repo_id at a higher version is an update; the same digest needs no
+    # consent, and the secrets and the hooks' values stay.
+    first = _plugin_zip(env.tmp / "a.zip")
+    _release(env, first)
+    env.installer.Commit(env.installer.PrepareFromListing(REPO_ID, PLUGIN))
+    newer = _plugin_zip(env.tmp / "b.zip", version="1.1.0",
+                        raw=_raw(version="1.1.0"))
+    _release(env, newer, version="1.1.0")
+    pending = env.installer.PrepareFromListing(REPO_ID, PLUGIN,
+                                               requireNewer=True)
+    assert pending.decision == InstallDecision.UPDATE
+    assert not pending.needs_consent
+    env.secrets.forgotten.clear()
+    env.hooks.forgotten.clear()
+    env.installer.Commit(pending)
+    assert env.secrets.forgotten == [] and env.hooks.forgotten == []
+    assert _record(env)["version"] == "1.1.0"
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "0.9.0"])
+def test_an_update_to_a_release_not_above_it_stops_before_downloading(
+        env, version):
+    first = _plugin_zip(env.tmp / "a.zip")
+    _release(env, first)
+    env.installer.Commit(env.installer.PrepareFromListing(REPO_ID, PLUGIN))
+    other = _plugin_zip(env.tmp / "b.zip", version=version,
+                        raw=_raw(version=version))
+    _release(env, other, version=version)
+    env.network.calls.clear()
+    with pytest.raises(InstallError) as error:
+        env.installer.PrepareFromListing(REPO_ID, PLUGIN, requireNewer=True)
+    assert error.value.code == NO_UPDATE
+    assert not any(call[0] == "Download" for call in env.network.calls)
+    # Not held: the same version is still the listing's to reinstall.
+    pending = env.installer.PrepareFromListing(REPO_ID, PLUGIN)
+    assert pending.decision == InstallDecision.CONFIRM_SAME_OR_OLDER
+
+
+def test_an_update_of_what_has_no_record_is_no_update(env):
+    _release(env, _plugin_zip(env.tmp / "a.zip"))
+    with pytest.raises(InstallError) as error:
+        env.installer.PrepareFromListing(REPO_ID, PLUGIN, requireNewer=True)
+    assert error.value.code == NO_UPDATE
 
 
 def test_a_changed_digest_asks_consent_on_an_update(env):

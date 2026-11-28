@@ -120,8 +120,9 @@ class FakeInstaller:
         return Pending()
 
     def PrepareFromListing(self, repoId, listedId, *, progress=None,
-                           cancelled=None):
+                           cancelled=None, requireNewer=False):
         self.calls.append(("PrepareFromListing", repoId, listedId))
+        self.requireNewer = requireNewer
         for step in self.downloadSteps:
             # As the network's Download: cancelled looked at per chunk.
             if cancelled():
@@ -257,9 +258,11 @@ def env(tmp_path):
         e.slept.append(seconds)
         e.clock.now += seconds
 
+    e.changed = []
     e.installs = PluginInstalls(e.installer, e.registry, jobs=e.jobs,
-                                hooks=e.hooks, executor=e.executor,
-                                clock=e.clock, sleep=sleep)
+                                hooks=e.hooks, changed=e.changed.append,
+                                executor=e.executor, clock=e.clock,
+                                sleep=sleep)
     e.installs.Sweep()
     return e
 
@@ -404,6 +407,7 @@ def test_a_listing_install_downloads_then_waits_for_consent(env):
     assert status.state is InstallState.PREPARING
     assert status.progress is None and env.executor.names[-1]
     env.executor.RunAll()
+    assert env.installer.requireNewer is False
     assert seen == [(512, 2048), (2048, 2048)]
     status = env.installs.Status(status.install_id)
     assert status.state is InstallState.CONSENT
@@ -450,6 +454,73 @@ def test_a_cancel_ends_a_listing_s_download(env):
     env.installer.onProgress = None
     again = env.installs.StartListingInstall(9, "other.tool")
     assert again.state is InstallState.PREPARING
+
+
+# ── an update (P6) ──────────────────────────────────────────────────────
+
+GITHUB = InstallSource("github", repo_id=7, name="someone/tool")
+
+
+def test_an_update_installs_from_the_recorded_repository(env):
+    env.installer.record = Record(source=GITHUB)
+    status = env.installs.StartUpdate(PLUGIN)
+    assert status.state is InstallState.PREPARING
+    env.executor.RunAll()
+    # The recorded repository's id and the plugin's id: C.3 step 1 looks
+    # its name up by the id, the descriptor's id must be the plugin's.
+    assert ("PrepareFromListing", 7, PLUGIN) in env.installer.calls
+    # Only a release above the installed version (no_update otherwise).
+    assert env.installer.requireNewer is True
+    status = env.installs.Status(status.install_id)
+    assert status.state is InstallState.CONSENT
+    env.installs.Consent(status.install_id, "d" * 64)
+    env.executor.RunAll()
+    assert env.installs.Status(status.install_id).state is InstallState.DONE
+    # Its update rows go once it is in.
+    assert env.changed == [PLUGIN]
+
+
+def test_an_update_of_what_is_not_installed_from_github_is_refused(env):
+    env.installer.record = Record()  # manual
+    _refused(lambda: env.installs.StartUpdate(PLUGIN),
+             StartRefusal.INVALID_REQUEST)
+    env.installer.record = None
+    _refused(lambda: env.installs.StartUpdate(PLUGIN),
+             StartRefusal.INVALID_REQUEST)
+    env.installer.record = Record(source=GITHUB)
+    for pluginId in ("me.dev", "taguyan.vodsplit"):
+        _refused(lambda: env.installs.StartUpdate(pluginId),
+                 StartRefusal.INVALID_REQUEST)
+    _refused(lambda: env.installs.StartUpdate("no.such"),
+             StartRefusal.NOT_FOUND)
+    assert env.executor.queue == []
+
+
+def test_an_update_while_the_plugin_runs_or_changes_is_busy(env):
+    env.installer.record = Record(source=GITHUB)
+    env.jobs.running.add(PLUGIN)
+    _refused(lambda: env.installs.StartUpdate(PLUGIN), StartRefusal.BUSY)
+    env.jobs.running.clear()
+    env.installs.StartRemoval(PLUGIN, data=False, runs="keep")
+    _refused(lambda: env.installs.StartUpdate(PLUGIN), StartRefusal.BUSY)
+    assert not any(call[0] == "PrepareFromListing"
+                   for call in env.installer.calls
+                   if isinstance(call, tuple))
+
+
+def test_only_a_change_that_ended_well_is_told(env):
+    installId = _consent(env)
+    env.installer.commitError = InstallError("swap_failed")
+    env.installs.Consent(installId, "d" * 64)
+    env.executor.RunAll()
+    env.installer.removeError = InstallError("remove_failed")
+    env.installs.StartRemoval(PLUGIN, data=False, runs="keep")
+    env.executor.RunAll()
+    assert env.changed == []
+    env.installer.removeError = None
+    env.installs.StartRemoval(PLUGIN, data=False, runs="keep")
+    env.executor.RunAll()
+    assert env.changed == [PLUGIN]
 
 
 def test_a_listing_install_is_one_install_at_a_time(env):

@@ -544,9 +544,9 @@ def bootstrap_core(headless=False):
 
     # ORDER CONSTRAINT: the plugins (ADR-009 E.1) -- the runner, the shell's
     # picks, the secrets and settings, the registry, the input sources, the
-    # runs, the hooks' dispatcher (the desktop's), the installer and the
-    # installs -- after SettingsManager (./user_data, the work folder
-    # archive.work_dir) and the task executor; before ArchiveJobService
+    # runs, the hooks' dispatcher (the desktop's), the installer, the update
+    # check and the installs -- after SettingsManager (./user_data, the work
+    # folder archive.work_dir) and the task executor; before ArchiveJobService
     # below (the built-in vodsplit is the runner's run on the heavy lane
     # PluginJobs owns: ADR-009 D9), before MatchLogService (the hooks'
     # dispatcher goes between the runs and the match log, which hands it its
@@ -589,6 +589,8 @@ def bootstrap_core(headless=False):
     from .core.PluginSecrets import PluginSecrets
     from .core.PluginSettings import PluginSettings
     from .core.PluginTypes import Lane
+    from .core.PluginUpdates import (UPDATES_FILE, GithubInstalls,
+                                     PluginUpdates)
     from .core.ShellPicks import ShellPicks
     from .Helpers.AutonaDirHelper import AutonaResolve
     hostVersion = _program_version() or ""
@@ -691,10 +693,25 @@ def bootstrap_core(headless=False):
                 for folder in PluginRegistry.instance.DevFolders()),
             blocklist=lambda: PluginInstalls.instance.Blocklist(),
             stopping=TaskExecutor.instance.stopping.is_set)
+    # The update check (P6, wiring I7): the installed plugins from GitHub
+    # (the registry's rows and the installer's install.json, read when
+    # asked) and their latest release descriptors (no API, C.4), an
+    # executor job when the page asks; before the installs, which tell it
+    # of an install / update / removal done (Forget). Making it reads
+    # nothing (_updates.json at the first use) and starts nothing: in the
+    # headless shell nothing asks (its routes are SHELL).
+    if PluginUpdates.instance is None:
+        PluginUpdates.instance = PluginUpdates(
+            os.path.join(userData, "plugins", UPDATES_FILE),
+            installed=lambda: GithubInstalls(
+                PluginRegistry.instance.Entries(),
+                PluginInstaller.instance.ReadInstallRecord),
+            latest=pluginNetwork.LatestDescriptor)
     if PluginInstalls.instance is None:
         PluginInstalls.instance = PluginInstalls(
             PluginInstaller.instance, PluginRegistry.instance,
-            jobs=PluginJobs.instance, hooks=PluginHooks.instance)
+            jobs=PluginJobs.instance, hooks=PluginHooks.instance,
+            changed=PluginUpdates.instance.Forget)
     # The listing (P5b, wiring I6): plugins.json's listed and blocked rows,
     # over the installs (its blocked rows are theirs to apply: SetBlocklist)
     # and the registry (whether a plugin is installed, read when due); the
@@ -1057,13 +1074,14 @@ def plugin_api_deps():
     from .core.PluginRegistry import PluginRegistry
     from .core.PluginSecrets import PluginSecrets
     from .core.PluginSettings import PluginSettings
+    from .core.PluginUpdates import PluginUpdates
     from .core.ShellPicks import ShellPicks
     picks = ShellPicks.instance
     return PluginApiDeps(
         registry=PluginRegistry.instance, settings=PluginSettings.instance,
         secrets=PluginSecrets.instance, inputs=PluginInputs.instance,
         jobs=PluginJobs.instance, installs=PluginInstalls.instance,
-        listing=PluginListing.instance,
+        listing=PluginListing.instance, updates=PluginUpdates.instance,
         hooks=PluginHooks.instance,
         resolvePick=picks.Resolve if picks is not None else None,
         workDir=_archive_work_dir, revealFile=_plugin_reveal_file)

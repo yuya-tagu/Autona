@@ -82,9 +82,13 @@ template / tool row invalid_request. A consent sheet says
 ``listing_mismatch`` when its id is a listed plugin's and its source is
 not that row's repository (C.3: "not the listed one").
 
-Routes whose part is not in the contract yet (the update check, an
-install's ``update``) answer 503 ``unavailable``: their stage's wiring
-gives them a part (ADR-009 D10).
+The updates (P6) are PluginUpdates': ``:checkUpdates`` checks when due
+(``force``: the 6 hours not waited; one a minute at most either way),
+waiting up to 30 s, and answers what is in hand (``checking`` when the
+check is still going); the detail carries the plugin's update
+(``update: {latest}`` or null; null too without the part). An install's
+``update`` (a plugin id) goes to PluginInstalls.StartUpdate: the plugin's
+recorded repository, then as a listing install.
 
 No Qt; nothing is made, read or written on import (pitfalls #1).
 """
@@ -170,6 +174,7 @@ class PluginApiDeps:
     - ``installs``: PluginInstalls (the uploads, the installs, the
       enable, the removals: P5a);
     - ``listing``: PluginListing (P5b: the listing's rows, its refresh);
+    - ``updates``: PluginUpdates (P6: the update check, a plugin's update);
     - ``resolvePick(fieldType, pickId) -> Optional[str]``: the host's pick
       ids (pickFile / pickFolder) -> the absolute path, as PluginSettings';
     - ``revealFile(path) -> bool``: open the folder of a file in Explorer
@@ -184,6 +189,7 @@ class PluginApiDeps:
     hooks: Any = None
     installs: Any = None
     listing: Any = None
+    updates: Any = None
     resolvePick: Optional[Callable[[str, str], Optional[str]]] = None
     revealFile: Optional[Callable[[str], bool]] = None
     workDir: Optional[Callable[[], Optional[str]]] = None
@@ -524,8 +530,20 @@ def get_plugin(deps, plugin_id):
                      for field in (manifest.settings if manifest else ())],
         "setting_values": values,
         "jobs": [_JobJson(job) for job in (manifest.jobs if manifest else ())],
+        "update": _UpdateOf(deps, plugin),
     })
     return _Ok(data)
+
+
+def _UpdateOf(deps, plugin):
+    """PluginDetail's ``update``: {latest} of a known update of an
+    installed plugin (P6), else null (none known, not installed from
+    GitHub, no update part)."""
+    if deps.updates is None or plugin.badge not in (Badge.LISTED,
+                                                    Badge.MANUAL):
+        return None
+    latest = deps.updates.Latest(plugin.id)
+    return {"latest": latest} if latest else None
 
 
 # ── P2: settings, reload, inputs ────────────────────────────────────────
@@ -1071,8 +1089,14 @@ def plugin_upload_drop(deps, upload_id):
 def plugin_install_create(deps):
     body = _Body(("upload_id", "listing_id", "update"))
     if "update" in body:
-        # P6.
-        raise _Unavailable("not available in this version")
+        if "upload_id" in body or "listing_id" in body:
+            raise _Invalid("update alone: not with upload_id or listing_id")
+        pluginId = body["update"]
+        if not isinstance(pluginId, str) \
+                or not _PLUGIN_ID.fullmatch(pluginId):
+            raise _Invalid("update is an installed plugin's id")
+        status = _Installs(deps, "StartUpdate", pluginId)
+        return _Ok(_InstallJson(deps, status), status=202)
     if "listing_id" in body:
         if "upload_id" in body:
             raise _Invalid("upload_id or listing_id, not both")
@@ -1266,10 +1290,24 @@ def plugin_hook_sample(deps, plugin_id, job_id, on):
     return _Ok({"run_id": result.run_id}, status=201)
 
 
-# ── stages whose part is not in the contract yet ────────────────────────
+# ── P6: the updates ─────────────────────────────────────────────────────
 
-def _NotYet(deps, **_kwargs):
-    raise _Unavailable("not available in this version")
+def _UpdatesJson(snapshot):
+    """UpdatesView (routes_v1.json types)."""
+    return {"checked_at": snapshot.checked_at,
+            "checking": bool(snapshot.checking),
+            "updates": [{"id": row.id, "version": row.version,
+                         "latest": row.latest} for row in snapshot.updates],
+            "failed": list(snapshot.failed),
+            "throttled": bool(snapshot.throttled)}
+
+
+def plugin_updates_check(deps):
+    body = _Body(("force",))
+    force = body.get("force", False)
+    if not isinstance(force, bool):
+        raise _Invalid("force is a boolean")
+    return _Ok(_UpdatesJson(_Part(deps, "updates").Check(force=force)))
 
 
 # ── the table and the registration ──────────────────────────────────────
@@ -1342,8 +1380,8 @@ ROUTES = (
      plugin_remove, _WRITE),
     ("GET", "/api/v1/plugins/listing", "get_plugin_listing",
      get_plugin_listing, _READ),
-    ("POST", "/api/v1/plugins:checkUpdates", "plugin_updates_check", _NotYet,
-     _WRITE),
+    ("POST", "/api/v1/plugins:checkUpdates", "plugin_updates_check",
+     plugin_updates_check, _WRITE),
     ("GET", "/api/v1/plugins/<plugin_id>/hooks", "get_plugin_hooks",
      get_plugin_hooks, _READ),
     ("PUT", "/api/v1/plugins/<plugin_id>/hooks/<job_id>/<on>",

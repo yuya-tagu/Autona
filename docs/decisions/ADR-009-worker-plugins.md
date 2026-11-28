@@ -4,6 +4,8 @@
 
 Accepted（2026-11-26 オーナー承認。末尾の論点 1〜3 はすべて推奨案 A を採用）
 
+実装（2026-11-28）: P1〜P3・P5a・P5b・P6・P7 を配線済み（#399〜#408）。公式プラグイン `taguyan.webhook`（yuya-tagu/autona-webhook）を掲載。P4（SDK・雛形・文書の公開）は未着手。
+
 ADR-007 のうち「第三者の実行ファイルを Autona が起動する汎用のワーカー登録は作らない」の部分だけを置き換える（ADR-007 のほかの決定は変えない）。
 
 README の規則に従い ADR-007 の本文は直さない。README の一覧の ADR-007 の Status 欄を「Accepted（一部 Superseded by ADR-009）」にした。
@@ -754,6 +756,7 @@ example.webhook-post-1.0.0-windows-x64.zip
 - プラグインのページを開いた時と「更新を確認」を押した時だけ。前回から 6 時間未満なら読まない。読むのは配布元が `github` の各プラグインの `releases/latest/download/autona-plugin.json`（API を使わない）
 - 版が上なら「更新あり」。押すと C.3 の 1〜6（1 で `repo_id` を照合し、違えば止めて理由を出す）。ダイジェストが変わっていれば再同意。それまでは旧版のまま動く
 - 自動では入れない
+- 実装（P6・配線 I7）: 確認と保持は `core/PluginUpdates`（結果と確認時刻は `user_data\plugins\_updates.json`。強制でも 60 秒に 1 回まで。全部がネットワークで失敗した確認は前回の時刻と結果を残す。導入・更新・削除でその id の行を消す）。ルートは `POST /api/v1/plugins:checkUpdates {force?}`（最大 30 秒待って手元の結果）と `POST /api/v1/plugins/installs {update: id}`（`PluginInstalls.StartUpdate`: 記録した `repo_id` で掲載からの導入と同じ手順。名前を `repo_id` から引くので、1 の照合は構造上いつも成り立つ（C.3 の表の「同じ `repo_id`」）。記述子の版が導入済みより上でなければ、ダウンロードの前に `no_update` で止める。実行中は busy）。ヘッドレスは確認しない
 
 ### C.5 遮断
 

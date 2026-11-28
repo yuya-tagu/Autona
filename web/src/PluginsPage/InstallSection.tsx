@@ -143,6 +143,8 @@ export interface InstallFlow {
     uploadZip: (file: File) => void;
     // An install of a listed plugin (P5b): the host fetches the zip.
     startListing: (listingId: string) => void;
+    // An update of an installed plugin (P6): the same flow and dialog.
+    startUpdate: (pluginId: string) => void;
     // The dialog following the install: rendered once by the page.
     dialog: React.ReactNode;
 }
@@ -253,6 +255,18 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
         });
     };
 
+    const startUpdate = (pluginId: string) => {
+        setUploading(true);
+        api.startUpdate(pluginId).then(
+            (next) => setStatus(next),
+            (error) => onError(refusalText(error)),
+        ).finally(() => {
+            if (mounted.current) {
+                setUploading(false);
+            }
+        });
+    };
+
     const approve = async () => {
         if (!status?.sheet) {
             return;
@@ -284,7 +298,18 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
     };
 
     const sheet = status?.sheet ?? null;
-    const refused = sheet !== null && !sheet.needs_consent;
+    // Only the host's refusals (C.3: a dev folder's id, a reserved id)
+    // cannot be approved. needs_consent false is an update / reinstall whose
+    // declarations did not change (the digest has no version): it is
+    // confirmed, not consented to.
+    const refused = sheet !== null && (sheet.decision === "refuse_dev_id"
+        || sheet.decision === "refuse_reserved");
+    const confirmOnly = sheet !== null && !refused && !sheet.needs_consent;
+    const approveLabel = !confirmOnly
+        ? i18n.t("plugins_install_approve")
+        : sheet?.decision === "update"
+            ? i18n.t("plugins_install_approve_update")
+            : i18n.t("plugins_install_approve_reinstall");
     const shown = state === "preparing" || state === "consent"
         || state === "installing" || state === "failed";
 
@@ -331,10 +356,24 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
                     ) : null}
                     {state === "consent" && sheet ? (
                         <Stack spacing={1.5}>
-                            <Alert severity="warning">
-                                {i18n.t("plugins_consent_text")}
-                            </Alert>
-                            {sheet.decision === "update" ? (
+                            {confirmOnly ? (
+                                <Alert severity="info"
+                                       data-testid="plugin-sheet-confirm">
+                                    {sheet.decision === "update"
+                                        ? i18n.t("plugins_sheet_confirm_update", {
+                                            to: versionLabel(sheet.version)})
+                                        : i18n.t("plugins_sheet_confirm_reinstall", {
+                                            from: versionLabel(
+                                                sheet.installed_version),
+                                            to: versionLabel(sheet.version)})}
+                                </Alert>
+                            ) : (
+                                <Alert severity="warning"
+                                       data-testid="plugin-sheet-consent">
+                                    {i18n.t("plugins_consent_text")}
+                                </Alert>
+                            )}
+                            {!confirmOnly && sheet.decision === "update" ? (
                                 <Alert severity="info"
                                        data-testid="plugin-sheet-decision">
                                     {i18n.t("plugins_sheet_update", {
@@ -343,7 +382,8 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
                                         to: versionLabel(sheet.version)})}
                                 </Alert>
                             ) : null}
-                            {sheet.decision === "confirm_same_or_older" ? (
+                            {!confirmOnly
+                                && sheet.decision === "confirm_same_or_older" ? (
                                 <Alert severity="warning"
                                        data-testid="plugin-sheet-decision">
                                     {i18n.t("plugins_sheet_same_or_older", {
@@ -399,11 +439,12 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
                         </Button>
                     ) : null}
                     {state === "consent" ? (
-                        <Button variant="contained" color="warning"
+                        <Button variant="contained"
+                                color={confirmOnly ? "primary" : "warning"}
                                 disabled={sending || refused}
                                 data-testid="plugin-install-approve"
                                 onClick={() => void approve()}>
-                            {i18n.t("plugins_install_approve")}
+                            {approveLabel}
                         </Button>
                     ) : null}
                 </DialogActions>
@@ -412,7 +453,7 @@ export function useInstallFlow({api, language, onChanged, onError, onDone}: {
     );
     return {
         busy: uploading || status !== null, uploading,
-        uploadZip: (file) => void uploadZip(file), startListing, dialog};
+        uploadZip: (file) => void uploadZip(file), startListing, startUpdate, dialog};
 }
 
 export default function InstallSection({flow}: {flow: InstallFlow}) {

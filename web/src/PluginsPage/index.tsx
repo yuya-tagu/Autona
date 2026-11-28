@@ -5,6 +5,7 @@ import {
     Box,
     Button,
     Chip,
+    CircularProgress,
     Stack,
     Typography,
 } from "@mui/material";
@@ -13,9 +14,19 @@ import {FeedbackProvider, showSnackbar} from "../ScoreboardPage/Feedback";
 import {usePanelShell} from "../PanelShell/context";
 import {useShellAccess} from "../PanelShell/useShellAccess";
 import {CardFrame, GuideFrame, Note} from "../GuidePages/parts";
-import {PluginsApi, httpPluginsApi} from "./pluginsApi";
-import {PluginListItem} from "./pluginTypes";
-import {pluginText, sizeLabel, versionLabel} from "./pluginText";
+import {
+    PluginsApi,
+    UPDATE_CHECK_REPOLLS,
+    UPDATE_CHECK_REPOLL_MS,
+    httpPluginsApi,
+} from "./pluginsApi";
+import {PluginListItem, UpdateCheck} from "./pluginTypes";
+import {
+    pluginText,
+    sizeLabel,
+    startedText,
+    versionLabel,
+} from "./pluginText";
 import PluginDetailView from "./PluginDetailView";
 import DevSection from "./DevSection";
 import InstallSection, {useInstallFlow} from "./InstallSection";
@@ -34,6 +45,24 @@ function PluginsContent({api}: {api: PluginsApi}) {
     const [failed, setFailed] = React.useState(false);
     const [selected, setSelected] = React.useState<string | null>(null);
 
+    // The update check (P6): the page's own read of it, once on opening and
+    // again on the button (force). A failed automatic check stays silent.
+    const [updates, setUpdates] = React.useState<UpdateCheck | null>(null);
+    const [checking, setChecking] = React.useState(false);
+    // Bumped when an install / update ended: the open detail reads again.
+    const [reloadKey, setReloadKey] = React.useState(0);
+    const alive = React.useRef(true);
+    // The re-ask while the host is still reading (checking: true), and the
+    // generation that drops an older chain's answers once a new check began.
+    const pollTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const checkGeneration = React.useRef(0);
+    React.useEffect(() => () => {
+        alive.current = false;
+        if (pollTimer.current !== null) {
+            clearTimeout(pollTimer.current);
+        }
+    }, []);
+
     const read = React.useCallback(() => {
         api.list().then((rows) => {
             setList(rows);
@@ -46,9 +75,67 @@ function PluginsContent({api}: {api: PluginsApi}) {
         showSnackbar(text, "error");
     }, []);
 
+    const checkUpdates = React.useCallback((force: boolean) => {
+        if (pollTimer.current !== null) {
+            clearTimeout(pollTimer.current);
+            pollTimer.current = null;
+        }
+        const generation = ++checkGeneration.current;
+        const current = () => alive.current
+            && generation === checkGeneration.current;
+        setChecking(true);
+        // The host answers after waiting up to 30 s; a check still running
+        // then is asked again (never forced: the floor would refuse it).
+        const ask = (askForce: boolean, polls: number) => {
+            api.checkUpdates(askForce).then((next) => {
+                if (!current()) {
+                    return;
+                }
+                setUpdates(next);
+                if (askForce && next.throttled) {
+                    showSnackbar(i18n.t("plugins_updates_throttled"), "info");
+                }
+                if (next.checking && polls < UPDATE_CHECK_REPOLLS) {
+                    pollTimer.current = setTimeout(() => {
+                        pollTimer.current = null;
+                        ask(false, polls + 1);
+                    }, UPDATE_CHECK_REPOLL_MS);
+                    return;
+                }
+                setChecking(false);
+            }, () => {
+                if (!current()) {
+                    return;
+                }
+                if (askForce) {
+                    onError(i18n.t("plugins_updates_check_failed"));
+                }
+                setChecking(false);
+            });
+        };
+        ask(force, 0);
+    }, [api, onError]);
+    // Not outside the shared view: the route is SHELL.
+    React.useEffect(() => {
+        if (shell) {
+            checkUpdates(false);
+        }
+        // Once per opening (and when the access settles as the shell).
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shell]);
+
     const flow = useInstallFlow({
-        api, language, onChanged: read, onError,
+        api, language,
+        onChanged: () => {
+            read();
+            setReloadKey((n) => n + 1);
+            checkUpdates(false);
+        },
+        onError,
         onDone: (text) => showSnackbar(text, "success")});
+
+    const updateOf = (id: string): string =>
+        updates?.updates.find((u) => u.id === id)?.latest ?? "";
 
     return (
         <GuideFrame panel="plugins" title={i18n.t("plugins_title")}
@@ -115,6 +202,13 @@ function PluginsContent({api}: {api: PluginsApi}) {
                                         .filter(Boolean).join(" · ")}
                                 </Typography>
                             </Box>
+                            {updateOf(item.id) ? (
+                                <Chip size="small" color="info"
+                                      data-testid={`plugin-update-chip-${item.id}`}
+                                      label={i18n.t("plugins_update_chip", {
+                                          version: versionLabel(
+                                              updateOf(item.id))})}/>
+                            ) : null}
                             <Chip size="small"
                                   label={i18n.t(`plugins_state_${item.state}`)}/>
                         </Box>
@@ -122,6 +216,37 @@ function PluginsContent({api}: {api: PluginsApi}) {
                 </Stack>
                 {shell ? (
                     <InstallSection flow={flow}/>
+                ) : null}
+                {shell ? (
+                    <Stack direction="row" spacing={1} alignItems="center"
+                           flexWrap="wrap" useFlexGap>
+                        <Button size="small" variant="outlined"
+                                disabled={checking}
+                                data-testid="plugin-updates-check"
+                                onClick={() => checkUpdates(true)}>
+                            {i18n.t("plugins_updates_check")}
+                        </Button>
+                        {checking ? (
+                            <CircularProgress
+                                size={16} data-testid="plugin-updates-spinner"/>
+                        ) : null}
+                        {updates?.checked_at ? (
+                            <Typography variant="caption"
+                                        color="text.secondary"
+                                        data-testid="plugin-updates-time">
+                                {i18n.t("plugins_updates_checked", {
+                                    time: startedText(
+                                        updates.checked_at, language)})}
+                            </Typography>
+                        ) : null}
+                        {updates && updates.failed.length > 0 ? (
+                            <Typography variant="caption" color="warning.main"
+                                        data-testid="plugin-updates-failed">
+                                {i18n.t("plugins_updates_failed", {
+                                    count: updates.failed.length})}
+                            </Typography>
+                        ) : null}
+                    </Stack>
                 ) : null}
                 {access === "elsewhere" ? (
                     <Note>{i18n.t("plugins_browser_note")}</Note>
@@ -134,6 +259,7 @@ function PluginsContent({api}: {api: PluginsApi}) {
             {shell ? flow.dialog : null}
             {shell && selected ? (
                 <PluginDetailView api={api} id={selected} language={language}
+                                  flow={flow} reloadKey={reloadKey}
                                   onChanged={read} onError={onError}
                                   onRemoved={() => {
                                       setSelected(null);

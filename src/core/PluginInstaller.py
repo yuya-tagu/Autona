@@ -141,6 +141,9 @@ DISK_FULL = "disk_full"
 BUILTIN = "builtin"
 # The staged plugin.json is not the one the consent sheet showed.
 MANIFEST_CHANGED = "manifest_changed"
+# An update (PrepareFromListing's requireNewer, P6) whose latest release is
+# not above the installed version: nothing downloaded.
+NO_UPDATE = "no_update"
 
 _PLUGIN_ID = re.compile(PLUGIN_ID_PATTERN)
 _VERSION = re.compile(VERSION_PATTERN)
@@ -830,7 +833,8 @@ class PluginInstaller:
     def PrepareFromListing(self, repoId: int, listedId: str, *,
                            progress: Optional[Callable[[int, int], None]]
                            = None,
-                           cancelled: Optional[Callable[[], bool]] = None
+                           cancelled: Optional[Callable[[], bool]] = None,
+                           requireNewer: bool = False
                            ) -> PendingInstall:
         """C.3 steps 1-4 for a listed plugin (``repoId`` and the listing's
         id). A failed download keeps ``<id>.part`` for the next try (Sweep
@@ -838,8 +842,10 @@ class PluginInstaller:
         download's bytes; ``cancelled()``: the install was cancelled --
         looked at before each step and handed to the network's Download
         (before each request and retry), so a cancel ends the job instead
-        of holding the next install BUSY (InstallError STOPPED). Raises
-        InstallError."""
+        of holding the next install BUSY (InstallError STOPPED).
+        ``requireNewer`` (an update, C.4): NO_UPDATE before the download
+        unless the release's version is above install.json's (read under
+        the reservation). Raises InstallError."""
         def checkCancelled():
             if cancelled is not None and cancelled():
                 raise InstallError(STOPPED)
@@ -876,6 +882,11 @@ class PluginInstaller:
             # Read under the reservation: no other install of the id ends
             # between the record's read and the decision.
             installed = self.ReadInstallRecord(listedId)
+            if requireNewer and (
+                    installed is None
+                    or VersionTuple(descriptor["version"])
+                    <= VersionTuple(installed.version)):
+                raise InstallError(NO_UPDATE)
             self._Refusals(listedId, descriptor["version"], None, source,
                            installed)
             os.makedirs(self.pluginsDir, exist_ok=True)

@@ -103,6 +103,9 @@ export interface PluginDetail extends Omit<PluginListItem, "has_icon"> {
     settings: PluginField[];
     setting_values: Record<string, SettingValue>;
     jobs: PluginJob[];
+    // A newer version (P6) in the latest release of the GitHub repository
+    // this plugin was installed from, or null.
+    update?: {latest: string} | null;
 }
 
 export const RUN_STATES = [
@@ -327,4 +330,16 @@ export interface Listing {
     fetched_at: string | null;
     failed: boolean;
     rows: ListingRow[];
+}
+
+// POST /plugins:checkUpdates (SHELL, ADR-009 P6): the plugins installed from
+// GitHub whose source's latest release has a newer version; `failed` are ids
+// whose check did not finish. `throttled` is true only for a forced check the
+// host refused because the last one was under a minute ago.
+export interface UpdateCheck {
+    checked_at: string | null;
+    checking: boolean;
+    updates: {id: string; version: string; latest: string}[];
+    failed: string[];
+    throttled?: boolean;
 }

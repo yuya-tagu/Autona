@@ -28,6 +28,13 @@ PluginInstaller.
   its id, the release descriptor, the download to ``<id>.part``, then as a
   zip's); while it downloads, the status carries ``progress`` (done, total
   bytes).
+- **An update** (``StartUpdate``, P6): an installed plugin whose
+  install.json source is github, installed from the listing's way with its
+  recorded repository id (C.4: the repository's name looked up by it, the
+  descriptor's id the plugin's) -- the same states. BUSY at its start
+  while a run of the plugin goes (C.3: the button says "running"; the
+  commit asks again). An install, an update or a removal done tells
+  ``changed(plugin id)`` (PluginUpdates.Forget: its update rows go).
 - **The enable** (``SetEnabled``): an installed plugin only (never the
   built-in or a dev one). A disable is held (PluginJobs.Hold): written,
   its runs cancelled, then given back -- a start planned before the write
@@ -81,7 +88,8 @@ from loguru import logger
 from .PluginInstaller import (DISK_MARGIN_BYTES, NOT_FOUND, RUNNING,
                               InstallError, ParseBlocklist, BlockedBy)
 from .PluginTypes import (INSTALL_ERROR_REASONS, ZIP_MAX_BYTES, Badge,
-                          BlockEntry, InstallFailure, InstallState,
+                          BlockEntry, InstallFailure, InstallSourceKind,
+                          InstallState,
                           InstallStatus, RemovalState, RemovalStatus,
                           StartRefusal, Text)
 
@@ -178,14 +186,16 @@ class PluginInstalls:
     """``installer``: PluginInstaller. ``registry``: PluginRegistry (Get,
     Entries, Scan). ``jobs``: PluginJobs (Running, Hold / Unhold,
     CancelAll). ``hooks``: PluginHooks (Refresh, Forget) or None (headless,
-    or not wired yet). ``executor``: a TaskExecutor (``submit``,
-    ``stopping``); TaskExecutor.instance at use when None. ``clock`` /
-    ``sleep``: time.monotonic / time.sleep."""
+    or not wired yet). ``changed(pluginId)``: an install / update / removal
+    of it done (PluginUpdates.Forget), outside the lock. ``executor``: a
+    TaskExecutor (``submit``, ``stopping``); TaskExecutor.instance at use
+    when None. ``clock`` / ``sleep``: time.monotonic / time.sleep."""
 
     # The one bootstrap_core() makes (ADR-009 E.1); None until then.
     instance = None
 
     def __init__(self, installer, registry, *, jobs=None, hooks=None,
+                 changed: Optional[Callable[[str], None]] = None,
                  executor=None,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep):
@@ -193,6 +203,7 @@ class PluginInstalls:
         self._registry = registry
         self._jobs = jobs
         self._hooks = hooks
+        self._changed = changed
         self._executor = executor
         self._clock = clock
         self._sleep = sleep
@@ -303,6 +314,17 @@ class PluginInstalls:
         if enable and pluginId in self._enabling:
             return "the plugin's enable is being written"
         return None
+
+    def _Changed(self, pluginId):
+        """``changed(pluginId)``, its failure logged (never raised into a
+        job's end)."""
+        if self._changed is None or pluginId is None:
+            return
+        try:
+            self._changed(pluginId)
+        except Exception as error:
+            logger.warning(f"Plugins: the change of {pluginId} was not told "
+                           f"({type(error).__name__})")
 
     def _Hold(self, pluginId) -> bool:
         """PluginJobs.Hold, when there are runs to hold (False: none)."""
@@ -521,6 +543,9 @@ class PluginInstalls:
         as the prepare's job, its download's bytes as the status's
         ``progress``); then the same consent and commit as an upload's.
         The route found the plugin row (``repoId`` and its id)."""
+        return self._StartFromRepository(repoId, listedId, False)
+
+    def _StartFromRepository(self, repoId, listedId, requireNewer):
         self._Ready()
         with self._lock:
             install, waiting = self._BeginInstallLocked()
@@ -540,8 +565,38 @@ class PluginInstalls:
         return self._Launch(
             install, waiting,
             lambda: self._installer.PrepareFromListing(
-                repoId, listedId, progress=progress, cancelled=cancelled),
+                repoId, listedId, progress=progress, cancelled=cancelled,
+                requireNewer=requireNewer),
             None)
+
+    def StartUpdate(self, pluginId: str) -> InstallStatus:
+        """An update of an installed plugin (C.4): from the repository
+        install.json records (its id: C.3 step 1 looks its name up by it),
+        as an install from the listing. NOT_FOUND: no such plugin;
+        INVALID_REQUEST: not an installed one, or not from GitHub; BUSY: a
+        run of it goes, or it is being changed."""
+        self._Ready()
+        plugin = self._Installed(pluginId)
+        record = self._installer.ReadInstallRecord(plugin.id)
+        if record is None \
+                or record.source.kind != InstallSourceKind.GITHUB.value \
+                or not record.source.repo_id:
+            raise PluginInstallsError(StartRefusal.INVALID_REQUEST,
+                                      "not installed from GitHub")
+        with self._lock:
+            busy = self._ChangingLocked(plugin.id)
+        if busy is not None:
+            raise PluginInstallsError(StartRefusal.BUSY, busy)
+        if self._jobs is not None and self._jobs.Running(plugin.id):
+            raise PluginInstallsError(StartRefusal.BUSY,
+                                      "a run of the plugin is going")
+        logger.info(f"Plugin install: an update of {plugin.id} asked")
+        # The release must be above the installed version (no_update:
+        # nothing downloaded). Its name is looked up by the recorded id, so
+        # it is the recorded repository's by construction (C.3's table:
+        # the same repo_id).
+        return self._StartFromRepository(record.source.repo_id, plugin.id,
+                                         True)
 
     def _Prepare(self, install, path, prepare):
         pending, error = None, None
@@ -682,6 +737,8 @@ class PluginInstalls:
                 install.failure = Failure(error)
             state = install.state
         logger.info(f"Plugin install: {install.pluginId}: {state.value}")
+        if state == InstallState.DONE:
+            self._Changed(install.pluginId)
 
     def Cancel(self, installId: str) -> InstallStatus:
         with self._lock:
@@ -860,6 +917,8 @@ class PluginInstalls:
                                             Failure(error))
         logger.info(f"Plugin removal: {pluginId}: "
                     + ("done" if error is None else Failure(error).code))
+        if error is None:
+            self._Changed(pluginId)
 
     # ── the blocklist ──────────────────────────────────────────────────
 
