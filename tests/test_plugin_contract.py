@@ -739,6 +739,7 @@ def test_the_limits_are_the_contracts():
         "BLOCKLIST_REFRESH_SECONDS": "blocklist_refresh_seconds",
         "UPDATE_CHECK_MIN_INTERVAL_SECONDS":
             "update_check_min_interval_seconds",
+        "UPDATE_CHECK_FLOOR_SECONDS": "update_check_floor_seconds",
     }
     for name, key in pairs.items():
         assert getattr(T, name) == limits[key], name

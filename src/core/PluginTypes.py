@@ -142,6 +142,8 @@ ZIP_MAX_ENTRIES = 50000
 INSTALLED_PATH_MAX_LENGTH = 259
 BLOCKLIST_REFRESH_SECONDS = 6 * 3600
 UPDATE_CHECK_MIN_INTERVAL_SECONDS = 6 * 3600
+# A forced update check (the page's button) is still one a minute at most.
+UPDATE_CHECK_FLOOR_SECONDS = 60
 
 
 # ── environment (contract_1.json "environment") ─────────────────────────

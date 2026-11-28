@@ -23,6 +23,7 @@ from src.core.PluginInstalls import PluginInstallsError
 from src.core.PluginListing import ListingRow, ListingSnapshot
 from src.core.PluginSecrets import PluginSecrets
 from src.core.PluginSettings import PluginSettings
+from src.core.PluginUpdates import UpdateRow, UpdatesSnapshot
 from src.core.PluginTypes import (
     Action, Artifact, ArtifactKind, Badge, DescribeResult, DevFolder,
     ZIP_MAX_BYTES, ErrorEvent, Field, Hook, HookDisabledReason,
@@ -288,6 +289,10 @@ class FakeInstalls:
         self._Call("StartListingInstall", repoId, listedId)
         return self.status
 
+    def StartUpdate(self, pluginId):
+        self._Call("StartUpdate", pluginId)
+        return self.status
+
     def BlockedReason(self, pluginId, version):
         self.calls.append(("BlockedReason", pluginId, version))
         return self.blocked
@@ -350,6 +355,26 @@ class FakeListing:
         return self.rowBlocked.get(row.id)
 
 
+class FakeUpdates:
+    """PluginUpdates: ``snapshot`` what Check / Snapshot answer, ``latest``
+    {id: version} what Latest answers; each Check's force recorded."""
+
+    def __init__(self):
+        self.checks = []
+        self.latest = {}
+        self.snapshot = UpdatesSnapshot(
+            checked_at="2026-11-28T10:00:00+09:00", checking=False,
+            updates=(UpdateRow(PLUGIN, "1.0.0", "1.2.0"),),
+            failed=("other.tool",))
+
+    def Check(self, force=False):
+        self.checks.append(force)
+        return self.snapshot
+
+    def Latest(self, pluginId):
+        return self.latest.get(pluginId)
+
+
 def _row(rowId, kind="plugin", repoId=7, repo="someone/tool"):
     return ListingRow(kind=kind, id=rowId, repo=repo, repo_id=repoId,
                       author="someone", summary={"ja": "要約", "en": "Summary"},
@@ -393,7 +418,8 @@ def env(tmp_path):
     deps = api.PluginApiDeps(
         registry=registry, settings=settings, secrets=secrets,
         inputs=FakeInputs(), jobs=FakeJobs(), hooks=FakeHooks(),
-        installs=FakeInstalls(), resolvePick=resolvePick,
+        installs=FakeInstalls(), updates=FakeUpdates(),
+        resolvePick=resolvePick,
         listing=FakeListing([_row(PLUGIN), _row("other.tool", repoId=9,
                                                 repo="other/tool"),
                              _row("someone-theme", kind="template",
@@ -418,6 +444,7 @@ def env(tmp_path):
     out.hooks = deps.hooks
     out.installs = deps.installs
     out.listing = deps.listing
+    out.updates = deps.updates
     out.secrets = secrets
     out.settings = settings
     out.picked = picked
@@ -490,10 +517,9 @@ def test_a_part_not_given_yet_is_unavailable(env):
     _refused(env.client.get(BASE), 503, "unavailable")
 
 
-@pytest.mark.parametrize("method,path", [("POST", ":checkUpdates")])
-def test_the_stages_without_a_part_answer_unavailable(env, method, path):
-    url = BASE + path
-    _refused(env.client.open(url, method=method), 503, "unavailable")
+def test_the_update_check_without_its_part_is_unavailable(env):
+    env.deps.updates = None
+    _refused(env.client.post(f"{BASE}:checkUpdates"), 503, "unavailable")
 
 
 @pytest.mark.parametrize("method,path,body", [
@@ -1096,13 +1122,64 @@ def test_an_install_body_that_does_not_fit(env):
     url = f"{BASE}/installs"
     for body in ({}, {"upload_id": 3}, {"upload_id": ""}, {"x": 1}):
         _refused(env.client.post(url, json=body), 400, "invalid_request")
-    # Both sources, a listing id that is not one; the update's (P6).
+    # Both sources, a listing id that is not one; an update with another
+    # key or of what is not a plugin id (P6).
     for body in ({"upload_id": "u1", "listing_id": PLUGIN},
-                 {"listing_id": 3}, {"listing_id": ""}):
+                 {"listing_id": 3}, {"listing_id": ""},
+                 {"update": PLUGIN, "upload_id": "u1"},
+                 {"update": PLUGIN, "listing_id": PLUGIN},
+                 {"update": 3}, {"update": ""}, {"update": "../x"}):
         _refused(env.client.post(url, json=body), 400, "invalid_request")
-    _refused(env.client.post(url, json={"update": PLUGIN}), 503,
-             "unavailable")
     assert env.installs.calls == []
+
+
+def test_an_update_starts_an_install_of_the_plugin(env):
+    started = _data(env.client.post(f"{BASE}/installs",
+                                    json={"update": PLUGIN}), 202)
+    assert set(started) == INSTALL_KEYS
+    assert env.installs.calls == [("StartUpdate", PLUGIN)]
+    # Its refusals are the installs' (not installed from GitHub, a run
+    # going, no such plugin).
+    for reason, status in ((StartRefusal.INVALID_REQUEST, 400),
+                           (StartRefusal.BUSY, 409),
+                           (StartRefusal.NOT_FOUND, 404)):
+        env.installs.error = PluginInstallsError(reason, "x")
+        _refused(env.client.post(f"{BASE}/installs",
+                                 json={"update": PLUGIN}), status,
+                 reason.value)
+
+
+def test_the_update_check_answers_what_is_in_hand(env):
+    data = _data(env.client.post(f"{BASE}:checkUpdates"))
+    assert set(data) == UPDATES_KEYS
+    assert data == {"checked_at": "2026-11-28T10:00:00+09:00",
+                    "checking": False,
+                    "updates": [{"id": PLUGIN, "version": "1.0.0",
+                                 "latest": "1.2.0"}],
+                    "failed": ["other.tool"]}
+    # Not forced unless asked (the page's open / its button).
+    _data(env.client.post(f"{BASE}:checkUpdates", json={"force": True}))
+    _data(env.client.post(f"{BASE}:checkUpdates", json={}))
+    assert env.updates.checks == [False, True, False]
+    for body in ({"force": 1}, {"force": "yes"}, {"x": True}):
+        _refused(env.client.post(f"{BASE}:checkUpdates", json=body), 400,
+                 "invalid_request")
+    assert env.updates.checks == [False, True, False]
+
+
+def test_the_detail_carries_the_plugins_update(env):
+    assert _data(env.client.get(f"{BASE}/{PLUGIN}"))["update"] is None
+    env.updates.latest = {PLUGIN: "1.2.0", DEV_PLUGIN: "9.0.0"}
+    assert _data(env.client.get(f"{BASE}/{PLUGIN}"))["update"] == {
+        "latest": "1.2.0"}
+    # A dev plugin has none (only an installed one is updated).
+    assert _data(env.client.get(f"{BASE}/{DEV_PLUGIN}"))["update"] is None
+    # Without the part: none, the detail whole.
+    env.deps.updates = None
+    assert _data(env.client.get(f"{BASE}/{PLUGIN}"))["update"] is None
+    # The list (THIS_PC) does not carry it.
+    assert all("update" not in row
+               for row in _data(env.client.get(BASE)))
 
 
 def test_an_install_starts_from_a_listed_row(env):
@@ -1368,7 +1445,7 @@ LIST_KEYS = {"id", "name", "author", "version", "state", "badge",
              "size_bytes", "has_icon"}
 DETAIL_KEYS = LIST_KEYS | {"description", "reason", "homepage", "funding",
                            "permissions", "settings", "setting_values",
-                           "jobs"}
+                           "jobs", "update"}
 JOB_KEYS = {"id", "title", "lane", "timeout_seconds", "manual", "params",
             "actions", "hooks"}
 # routes_v1 InstallStatus / ConsentSheet / RemovalInfo.
@@ -1383,6 +1460,7 @@ FAILURE_KEYS = {"reason", "code", "problems", "detail"}
 LISTING_KEYS = {"source", "fetched_at", "failed", "rows"}
 LISTING_ROW_KEYS = {"kind", "id", "repo", "author", "summary", "listed_at",
                     "installed", "version", "blocked"}
+UPDATES_KEYS = {"checked_at", "checking", "updates", "failed"}
 REMOVAL_KEYS = {"state", "error", "data_bytes", "runs", "runs_bytes",
                 "out_bytes", "work_folder"}
 # routes_v1 DevState's folder {id, name}, plus from_env (the env's folders
@@ -1405,7 +1483,9 @@ def test_the_types_named_here_are_routes_v1s():
                        ("RemovalInfo", REMOVAL_KEYS),
                        ("UploadAnswer", {"upload_id", "expires_in_sec"}),
                        ("ListingView", LISTING_KEYS),
-                       ("ListingRow", LISTING_ROW_KEYS)):
+                       ("ListingRow", LISTING_ROW_KEYS),
+                       ("UpdatesView", UPDATES_KEYS | {"version",
+                                                       "latest"})):
         for key in keys:
             assert key in types[name], (name, key)
 

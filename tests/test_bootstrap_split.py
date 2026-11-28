@@ -237,6 +237,9 @@ def test_bootstrap_core_steps_and_their_order():
         # The installs (P5a, I4): the installer over the runs (its hold),
         # the coordinator the routes drive over the installer.
         "PluginInstaller()",
+        # The update check (P6, I7): before the installs, which tell it of
+        # an install / update / removal done; making it reads nothing.
+        "PluginUpdates()",
         "PluginInstalls()",
         # The listing (P5b, I6): over the installs (its blocked rows) and
         # the registry; making it reads nothing.
@@ -747,6 +750,7 @@ from src.core.PluginRegistry import PluginRegistry
 from src.core.PluginRunner import PluginRunner
 from src.core.PluginSecrets import PluginSecrets
 from src.core.PluginSettings import PluginSettings
+from src.core.PluginUpdates import PluginUpdates
 from src.core.ShellPicks import ShellPicks
 from src.core.SettingsManager import SettingsManager
 
@@ -762,7 +766,8 @@ plugins = {
               PluginJobs.instance is not None,
               PluginInstaller.instance is not None,
               PluginInstalls.instance is not None,
-              PluginListing.instance is not None],
+              PluginListing.instance is not None,
+              PluginUpdates.instance is not None],
     "flask_at_bootstrap": flask_at_bootstrap,
     "api_at_bootstrap": api_at_bootstrap,
     # The work folder is the throwaway one (_runtime's settings.json), so
@@ -778,7 +783,8 @@ plugins = {
              deps.inputs is PluginInputs.instance,
              deps.jobs is PluginJobs.instance,
              deps.installs is PluginInstalls.instance,
-             deps.listing is PluginListing.instance],
+             deps.listing is PluginListing.instance,
+             deps.updates is PluginUpdates.instance],
     # Not this shell's: the reveal and the hooks are the desktop's (D.7:
     # no dispatcher, the match log and the installs told nothing).
     "later": [deps.revealFile, deps.hooks],
@@ -799,6 +805,13 @@ plugins = {
     "listing": [PluginListing.instance.Snapshot().source != "network",
                 not any(t.name == "AutonaPluginListing"
                         for t in threading.enumerate())],
+    # The update check (P6): told by the installs; nothing read or written
+    # at launch (no _updates.json), never checked.
+    "updates": [PluginInstalls.instance._changed
+                == PluginUpdates.instance.Forget,
+                not os.path.exists(os.path.join("user_data", "plugins",
+                                                "_updates.json")),
+                PluginUpdates.instance.Snapshot().checked_at is None],
     # One pick resolver, the shell's picks (L10): the settings', the
     # routes' (a folder field, a run's params, the dev folder to add).
     "pick": [deps.resolvePick("folder", picked) == os.path.abspath("picked"),
@@ -914,6 +927,7 @@ def test_bootstrap_core_runs_under_a_bare_qcoreapplication(tmp_path):
     assert plugins["no_hooks"] == [True] * 5
     assert plugins["installs"] == [True, True, True]
     assert plugins["listing"] == [True, True]
+    assert plugins["updates"] == [True, True, True]
     assert plugins["pick"] == [True, None, None]
     assert plugins["same_pick"] is True
     assert plugins["user_data"] == [True]

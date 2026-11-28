@@ -754,6 +754,7 @@ example.webhook-post-1.0.0-windows-x64.zip
 - プラグインのページを開いた時と「更新を確認」を押した時だけ。前回から 6 時間未満なら読まない。読むのは配布元が `github` の各プラグインの `releases/latest/download/autona-plugin.json`（API を使わない）
 - 版が上なら「更新あり」。押すと C.3 の 1〜6（1 で `repo_id` を照合し、違えば止めて理由を出す）。ダイジェストが変わっていれば再同意。それまでは旧版のまま動く
 - 自動では入れない
+- 実装（P6・配線 I7）: 確認と保持は `core/PluginUpdates`（結果と確認時刻は `user_data\plugins\_updates.json`。強制でも 60 秒に 1 回まで。全部がネットワークで失敗した確認は前回の時刻と結果を残す。導入・更新・削除でその id の行を消す）。ルートは `POST /api/v1/plugins:checkUpdates {force?}`（最大 30 秒待って手元の結果）と `POST /api/v1/plugins/installs {update: id}`（`PluginInstalls.StartUpdate`: 記録した `repo_id` で掲載からの導入と同じ手順。実行中は busy）。ヘッドレスは確認しない
 
 ### C.5 遮断
 
