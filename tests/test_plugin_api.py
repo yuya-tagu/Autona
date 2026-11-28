@@ -20,6 +20,7 @@ from loguru import logger
 
 from src import AutonaPluginApi as api
 from src.core.PluginInstalls import PluginInstallsError
+from src.core.PluginListing import ListingRow, ListingSnapshot
 from src.core.PluginSecrets import PluginSecrets
 from src.core.PluginSettings import PluginSettings
 from src.core.PluginTypes import (
@@ -260,6 +261,7 @@ class FakeInstalls:
         self.calls = []
         self.uploads = []
         self.error = None
+        self.blocked = None
         self.status = InstallStatus(install_id="i1",
                                     state=InstallState.PREPARING)
 
@@ -281,6 +283,14 @@ class FakeInstalls:
     def StartInstall(self, uploadId):
         self._Call("StartInstall", uploadId)
         return self.status
+
+    def StartListingInstall(self, repoId, listedId):
+        self._Call("StartListingInstall", repoId, listedId)
+        return self.status
+
+    def BlockedReason(self, pluginId, version):
+        self.calls.append(("BlockedReason", pluginId, version))
+        return self.blocked
 
     def Status(self, installId):
         self._Call("Status", installId)
@@ -305,6 +315,45 @@ class FakeInstalls:
     def StartRemoval(self, pluginId, *, data, runs):
         self._Call("StartRemoval", pluginId, data, runs)
         return RemovalStatus(state=RemovalState.REMOVING)
+
+
+class FakeListing:
+    """PluginListing: ``rows`` (ListingRow), what Snapshot / Refresh answer;
+    each Refresh counted."""
+
+    def __init__(self, rows=()):
+        self.rows = tuple(rows)
+        self.source = "copy"
+        self.fetched_at = "2026-11-28T10:00:00+09:00"
+        self.failed = False
+        self.refreshes = 0
+        self.rowBlocked = {}
+
+    def Snapshot(self):
+        return ListingSnapshot(source=self.source, fetched_at=self.fetched_at,
+                               failed=self.failed, rows=self.rows)
+
+    def Refresh(self):
+        self.refreshes += 1
+        return self.Snapshot()
+
+    def Row(self, rowId):
+        return next((row for row in self.rows if row.id == rowId), None)
+
+    def ListedRepoId(self, pluginId):
+        row = self.Row(pluginId)
+        if row is None or row.kind != "plugin":
+            return None
+        return row.repo_id
+
+    def RowBlockedReason(self, row):
+        return self.rowBlocked.get(row.id)
+
+
+def _row(rowId, kind="plugin", repoId=7, repo="someone/tool"):
+    return ListingRow(kind=kind, id=rowId, repo=repo, repo_id=repoId,
+                      author="someone", summary={"ja": "要約", "en": "Summary"},
+                      listed_at="2026-11-01")
 
 
 @pytest.fixture
@@ -345,6 +394,10 @@ def env(tmp_path):
         registry=registry, settings=settings, secrets=secrets,
         inputs=FakeInputs(), jobs=FakeJobs(), hooks=FakeHooks(),
         installs=FakeInstalls(), resolvePick=resolvePick,
+        listing=FakeListing([_row(PLUGIN), _row("other.tool", repoId=9,
+                                                repo="other/tool"),
+                             _row("someone-theme", kind="template",
+                                  repoId=None, repo="someone/theme")]),
         revealFile=lambda path: revealed.append(path) or True,
         workDir=lambda: str(tmp_path / "work"))
     blueprint = Blueprint("api_v1", __name__, url_prefix="/api/v1")
@@ -364,6 +417,7 @@ def env(tmp_path):
     out.jobs = deps.jobs
     out.hooks = deps.hooks
     out.installs = deps.installs
+    out.listing = deps.listing
     out.secrets = secrets
     out.settings = settings
     out.picked = picked
@@ -436,8 +490,7 @@ def test_a_part_not_given_yet_is_unavailable(env):
     _refused(env.client.get(BASE), 503, "unavailable")
 
 
-@pytest.mark.parametrize("method,path", [
-    ("GET", "/listing"), ("POST", ":checkUpdates")])
+@pytest.mark.parametrize("method,path", [("POST", ":checkUpdates")])
 def test_the_stages_without_a_part_answer_unavailable(env, method, path):
     url = BASE + path
     _refused(env.client.open(url, method=method), 503, "unavailable")
@@ -1021,7 +1074,8 @@ def test_an_install_starts_from_an_upload_and_is_polled(env):
     started = _data(env.client.post(f"{BASE}/installs",
                                     json={"upload_id": "up-1"}), 202)
     assert started == {"install_id": "i1", "state": "preparing",
-                       "plugin_id": None, "sheet": None, "error": None}
+                       "plugin_id": None, "sheet": None, "progress": None,
+                       "error": None}
     env.installs.status = _InstallStatus(InstallState.CONSENT)
     status = _data(env.client.get(f"{BASE}/installs/i1"))
     assert set(status) == INSTALL_KEYS
@@ -1042,10 +1096,118 @@ def test_an_install_body_that_does_not_fit(env):
     url = f"{BASE}/installs"
     for body in ({}, {"upload_id": 3}, {"upload_id": ""}, {"x": 1}):
         _refused(env.client.post(url, json=body), 400, "invalid_request")
-    # The listing's and the update's (P5b / P6).
-    for body in ({"listing_id": "a"}, {"update": PLUGIN}):
-        _refused(env.client.post(url, json=body), 503, "unavailable")
+    # Both sources, a listing id that is not one; the update's (P6).
+    for body in ({"upload_id": "u1", "listing_id": PLUGIN},
+                 {"listing_id": 3}, {"listing_id": ""}):
+        _refused(env.client.post(url, json=body), 400, "invalid_request")
+    _refused(env.client.post(url, json={"update": PLUGIN}), 503,
+             "unavailable")
     assert env.installs.calls == []
+
+
+def test_an_install_starts_from_a_listed_row(env):
+    started = _data(env.client.post(f"{BASE}/installs",
+                                    json={"listing_id": "other.tool"}), 202)
+    assert set(started) == INSTALL_KEYS
+    # The row's repository id and its id: the installer reads the rest.
+    assert env.installs.calls == [("StartListingInstall", 9, "other.tool")]
+
+
+def test_a_listing_install_of_what_is_not_a_listed_plugin(env):
+    url = f"{BASE}/installs"
+    _refused(env.client.post(url, json={"listing_id": "no.such"}), 404,
+             "not_found")
+    _refused(env.client.post(url, json={"listing_id": "someone-theme"}), 400,
+             "invalid_request")
+    env.deps.listing = None
+    _refused(env.client.post(url, json={"listing_id": PLUGIN}), 503,
+             "unavailable")
+    assert env.installs.calls == []
+
+
+def test_a_preparing_install_says_how_far_its_download_is(env):
+    env.installs.status = InstallStatus(install_id="i1",
+                                        state=InstallState.PREPARING,
+                                        progress=(512, 2048))
+    status = _data(env.client.get(f"{BASE}/installs/i1"))
+    assert status["progress"] == {"done_bytes": 512, "total_bytes": 2048}
+
+
+def test_the_sheet_says_when_it_is_not_the_listed_one(env):
+    env.installs.status = _InstallStatus(InstallState.CONSENT)
+    # The listed row's repository (7) is the sheet's source.
+    sheet = _data(env.client.get(f"{BASE}/installs/i1"))["sheet"]
+    assert sheet["listing_mismatch"] is False
+    # Another repository under a listed id.
+    env.installs.status.pending.source = InstallSource(
+        "github", repo_id=8, name="else/tool")
+    sheet = _data(env.client.get(f"{BASE}/installs/i1"))["sheet"]
+    assert sheet["listing_mismatch"] is True
+    # A zip of no known source under a listed id.
+    env.installs.status.pending.source = InstallSource("unknown")
+    sheet = _data(env.client.get(f"{BASE}/installs/i1"))["sheet"]
+    assert sheet["listing_mismatch"] is True
+    # An id the listing does not have, or no listing at all.
+    env.installs.status.pending.plugin_id = "not.listed"
+    sheet = _data(env.client.get(f"{BASE}/installs/i1"))["sheet"]
+    assert sheet["listing_mismatch"] is False
+    env.deps.listing = None
+    env.installs.status.pending.plugin_id = PLUGIN
+    sheet = _data(env.client.get(f"{BASE}/installs/i1"))["sheet"]
+    assert sheet["listing_mismatch"] is False
+
+
+def test_the_listing_answers_what_is_in_hand(env):
+    data = _data(env.client.get(f"{BASE}/listing"))
+    assert set(data) == LISTING_KEYS
+    assert data["source"] == "copy" and data["failed"] is False
+    assert data["fetched_at"] == "2026-11-28T10:00:00+09:00"
+    assert all(set(row) == LISTING_ROW_KEYS for row in data["rows"])
+    rows = {row["id"]: row for row in data["rows"]}
+    # Installed (the registry's example.tool): its version, and its block
+    # asked of the installs by that version.
+    assert rows[PLUGIN]["installed"] is True
+    assert rows[PLUGIN]["version"] == "1.0.0"
+    assert ("BlockedReason", PLUGIN, "1.0.0") in env.installs.calls
+    assert rows["other.tool"] == {
+        "kind": "plugin", "id": "other.tool", "repo": "other/tool",
+        "author": "someone", "summary": {"ja": "要約", "en": "Summary"},
+        "listed_at": "2026-11-01", "installed": False, "version": None,
+        "blocked": None}
+    # Never the repository id: the page names a row by its id.
+    assert "repo_id" not in json.dumps(data)
+    assert rows["someone-theme"]["kind"] == "template"
+    assert env.listing.refreshes == 0
+
+
+def test_the_listing_is_refreshed_only_when_asked(env):
+    for value in ("", "0", "false"):
+        _data(env.client.get(f"{BASE}/listing?refresh={value}"))
+    assert env.listing.refreshes == 0
+    env.listing.failed = True
+    env.listing.source = "bundled"
+    data = _data(env.client.get(f"{BASE}/listing?refresh=1"))
+    assert env.listing.refreshes == 1
+    assert data["failed"] is True and data["source"] == "bundled"
+    _data(env.client.get(f"{BASE}/listing?refresh=true"))
+    assert env.listing.refreshes == 2
+    _refused(env.client.get(f"{BASE}/listing?refresh=yes"), 400,
+             "invalid_request")
+
+
+def test_a_listed_row_says_its_block(env):
+    env.listing.rowBlocked["other.tool"] = {"ja": "危険", "en": "Unsafe"}
+    env.installs.blocked = "Blocked by the listing."
+    rows = {row["id"]: row
+            for row in _data(env.client.get(f"{BASE}/listing"))["rows"]}
+    assert rows["other.tool"]["blocked"] == {"ja": "危険", "en": "Unsafe"}
+    assert rows[PLUGIN]["blocked"] == "Blocked by the listing."
+    assert rows["someone-theme"]["blocked"] is None
+
+
+def test_the_listing_without_its_part_is_unavailable(env):
+    env.deps.listing = None
+    _refused(env.client.get(f"{BASE}/listing"), 503, "unavailable")
 
 
 def test_a_failed_install_says_why_without_a_path(env):
@@ -1210,12 +1372,17 @@ DETAIL_KEYS = LIST_KEYS | {"description", "reason", "homepage", "funding",
 JOB_KEYS = {"id", "title", "lane", "timeout_seconds", "manual", "params",
             "actions", "hooks"}
 # routes_v1 InstallStatus / ConsentSheet / RemovalInfo.
-INSTALL_KEYS = {"install_id", "state", "plugin_id", "sheet", "error"}
+INSTALL_KEYS = {"install_id", "state", "plugin_id", "sheet", "progress",
+                "error"}
 SHEET_KEYS = {"id", "version", "name", "author", "license", "description",
-              "homepage", "source", "verified", "sha256", "zip_bytes",
+              "homepage", "source", "verified", "listing_mismatch",
+              "sha256", "zip_bytes",
               "size_bytes", "decision", "needs_consent", "installed_version",
               "consent_digest", "permissions", "settings", "jobs"}
 FAILURE_KEYS = {"reason", "code", "problems", "detail"}
+LISTING_KEYS = {"source", "fetched_at", "failed", "rows"}
+LISTING_ROW_KEYS = {"kind", "id", "repo", "author", "summary", "listed_at",
+                    "installed", "version", "blocked"}
 REMOVAL_KEYS = {"state", "error", "data_bytes", "runs", "runs_bytes",
                 "out_bytes", "work_folder"}
 # routes_v1 DevState's folder {id, name}, plus from_env (the env's folders
@@ -1236,7 +1403,9 @@ def test_the_types_named_here_are_routes_v1s():
                        ("ConsentSheet", SHEET_KEYS),
                        ("InstallFailure", FAILURE_KEYS),
                        ("RemovalInfo", REMOVAL_KEYS),
-                       ("UploadAnswer", {"upload_id", "expires_in_sec"})):
+                       ("UploadAnswer", {"upload_id", "expires_in_sec"}),
+                       ("ListingView", LISTING_KEYS),
+                       ("ListingRow", LISTING_ROW_KEYS)):
         for key in keys:
             assert key in types[name], (name, key)
 

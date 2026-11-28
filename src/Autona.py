@@ -814,6 +814,15 @@ class Window(QMainWindow):
         except Exception:
             logger.opt(exception=True).error(
                 "Error stopping the plugin hooks on shutdown")
+        # The plugin listing's timer (ADR-009 C.5): no fetch is begun from
+        # here (a fetch going is a task, told to stop with them below).
+        try:
+            from .core.PluginListing import PluginListing
+            if PluginListing.instance is not None:
+                PluginListing.instance.Shutdown(1.0)
+        except Exception:
+            logger.opt(exception=True).error(
+                "Error stopping the plugin listing on shutdown")
 
         # The archive clipper's worker (ADR-006 A1): after the web server, so
         # no request can start or resume a job any more. A running job is

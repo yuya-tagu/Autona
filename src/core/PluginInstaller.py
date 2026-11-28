@@ -827,11 +827,14 @@ class PluginInstaller:
         if free < needed + DISK_MARGIN_BYTES:
             raise InstallError(DISK_FULL)
 
-    def PrepareFromListing(self, repoId: int,
-                           listedId: str) -> PendingInstall:
+    def PrepareFromListing(self, repoId: int, listedId: str, *,
+                           progress: Optional[Callable[[int, int], None]]
+                           = None) -> PendingInstall:
         """C.3 steps 1-4 for a listed plugin (``repoId`` and the listing's
         id). A failed download keeps ``<id>.part`` for the next try (Sweep
-        removes it at the next launch). Raises InstallError."""
+        removes it at the next launch). ``progress(done, total)``: the
+        download's bytes, handed to the network's Download. Raises
+        InstallError."""
         _RequireId(listedId)
         if self._network is None or not (_Int(repoId) and repoId > 0):
             raise InstallError(NETWORK_FAILED if self._network is None
@@ -862,9 +865,12 @@ class PluginInstaller:
             os.makedirs(self.pluginsDir, exist_ok=True)
             self._RequireSpace(descriptor["zip"]["size"])
             try:
+                # Only when asked: a network without the keyword still fits.
+                extra = {"progress": progress} if progress is not None \
+                    else {}
                 self._network.Download(name, descriptor["tag"],
                                        descriptor["zip"]["name"], part,
-                                       descriptor["zip"]["size"])
+                                       descriptor["zip"]["size"], **extra)
             except Exception as error:
                 keepPart = True
                 raise InstallError(NETWORK_FAILED,

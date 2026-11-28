@@ -51,6 +51,23 @@ jobs:
                   npm ci
                   npm run build
 
+            # The plugin listing shipped with Autona (ADR-009 C.5): the copy a
+            # launch reads before its first fetch (and its blocked rows, in
+            # effect from the first launch). packaging/autona.spec takes it
+            # into _internal/assets/. A failed fetch fails the build: a
+            # release without it would start with no blocklist at all.
+            - name: Fetch the plugin listing
+              shell: pwsh
+              run: |
+                  $url = "https://raw.githubusercontent.com/yuya-tagu/Autona-releases/main/plugins.json"
+                  Invoke-WebRequest -Uri $url -OutFile assets\plugins.json -UseBasicParsing -TimeoutSec 60
+                  $listing = Get-Content -Raw -Encoding UTF8 assets\plugins.json | ConvertFrom-Json
+                  if ($null -eq $listing -or $listing -is [array] -or $null -eq $listing.PSObject.Properties['listed'] -or $null -eq $listing.PSObject.Properties['blocked']) {
+                      Write-Error "plugins.json is not a listing (an object with listed and blocked)"
+                      exit 1
+                  }
+                  Write-Host ("plugins.json: {0} listed, {1} blocked" -f @($listing.listed).Count, @($listing.blocked).Count)
+
             # onedir build: dist/Autona/ holds the small Autona.exe launcher
             # and _internal/ (Python runtime + Qt/WebEngine). gen_release.ps1
             # packages both from the project root, and the launcher does not

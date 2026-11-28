@@ -773,6 +773,7 @@ example.webhook-post-1.0.0-windows-x64.zip
 - 取得: 組み込み以外のプラグインが 1 つでも入っていれば、起動後にバックグラウンドで 1 回と以後 6 時間ごと（URL は本体の定数。`raw.githubusercontent.com` の `Autona-releases` の既定のブランチ）。プラグインのページを開いた時の掲載の読み込みでも更新する。失敗したら `user_data\plugins\_listing.json`（前回の写し）、無ければリリースに同梱した写し（本体のリリースの CI が取り込む 1 ステップ）
 - 起動の直前（手動・アクション・フック・`describe`）に手元の写しと照らす。一致したら何も起動せず、一覧に理由を出す。フォルダは消さない（利用者が削除を押す）
 - 開発中のフォルダは遮断の対象外（自分で置いた物）
+- 実装（P5b・配線 I6）: 取得と保持は `core/PluginListing`、GitHub への要求は `core/PluginNetwork`（https で GitHub のホストだけ・認証なし・既存の更新系に合わせて requests）。ページを開いた時の取得は `GET /api/v1/plugins/listing?refresh=1` で、取得は 60 秒に 1 回まで。ヘッドレスはプラグインを起動しないので取得せず、手元の写しだけを読む。同梱の写しは `build_release.yml` が取り込み（失敗したらビルドを止める）、spec が `_internal/assets/plugins.json` に入れる
 
 ### C.6 削除で消す物
 

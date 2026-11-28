@@ -99,6 +99,8 @@ class FakeInstaller:
         self.record = Record()
         self.blocked = {}
         self.uploads = 0
+        self.downloadSteps = ()
+        self.onProgress = None
 
     def Sweep(self):
         self.calls.append("Sweep")
@@ -116,6 +118,16 @@ class FakeInstaller:
         if self.prepareError is not None:
             raise self.prepareError
         return Pending()
+
+    def PrepareFromListing(self, repoId, listedId, *, progress=None):
+        self.calls.append(("PrepareFromListing", repoId, listedId))
+        for step in self.downloadSteps:
+            progress(*step)
+            if self.onProgress is not None:
+                self.onProgress()
+        if self.prepareError is not None:
+            raise self.prepareError
+        return Pending(plugin_id=listedId)
 
     def Discard(self, pending):
         self.calls.append(("Discard", pending.plugin_id))
@@ -375,6 +387,73 @@ def test_an_install_prepares_waits_for_consent_and_commits(env):
     _refused(lambda: env.installs.Consent(status.install_id, "d" * 64),
              StartRefusal.INVALID_REQUEST)
     _refused(lambda: env.installs.Status("nope"), StartRefusal.NOT_FOUND)
+
+
+def test_a_listing_install_downloads_then_waits_for_consent(env):
+    # P5b: the same state machine as an upload's; the job downloads and
+    # prepares (PrepareFromListing), with progress while it does.
+    seen = []
+    env.installer.downloadSteps = ((512, 2048), (2048, 2048))
+    env.installer.onProgress = lambda: seen.append(
+        env.installs.Status(status.install_id).progress)
+    status = env.installs.StartListingInstall(9, "other.tool")
+    assert status.state is InstallState.PREPARING
+    assert status.progress is None and env.executor.names[-1]
+    env.executor.RunAll()
+    assert seen == [(512, 2048), (2048, 2048)]
+    status = env.installs.Status(status.install_id)
+    assert status.state is InstallState.CONSENT
+    assert status.plugin_id == "other.tool" and status.progress is None
+    assert ("PrepareFromListing", 9, "other.tool") in env.installer.calls
+    # No upload file was made or is left.
+    assert env.installer.uploads == 0
+    answer = env.installs.Consent(status.install_id, "d" * 64)
+    assert answer.state is InstallState.INSTALLING
+    env.executor.RunAll()
+    assert ("Commit", "other.tool") in env.installer.calls
+
+
+def test_a_listing_install_that_fails_says_why(env):
+    env.installer.downloadSteps = ((10, 2048),)
+    env.installer.prepareError = InstallError("network_failed")
+    status = env.installs.StartListingInstall(9, "other.tool")
+    env.executor.RunAll()
+    status = env.installs.Status(status.install_id)
+    assert status.state is InstallState.FAILED
+    assert status.failure.code == "network_failed"
+    assert status.progress is None
+
+
+def test_a_cancel_ends_a_listing_s_download(env):
+    reached = []
+    env.installer.downloadSteps = ((512, 2048), (1024, 2048), (2048, 2048))
+
+    def cancelOnce():
+        reached.append(len(reached))
+        if len(reached) == 1:
+            env.installs.Cancel(status.install_id)
+
+    env.installer.onProgress = cancelOnce
+    status = env.installs.StartListingInstall(9, "other.tool")
+    env.executor.RunAll()
+    # The next chunk's progress raised: the download stopped there.
+    assert reached == [0]
+    status = env.installs.Status(status.install_id)
+    assert status.state is InstallState.CANCELLED
+    assert not any(call[0] == "Discard" for call in env.installer.calls
+                   if isinstance(call, tuple))
+
+
+def test_a_listing_install_is_one_install_at_a_time(env):
+    env.installs.StartListingInstall(9, "other.tool")
+    _refused(lambda: env.installs.StartListingInstall(9, "other.tool"),
+             StartRefusal.BUSY)
+    _refused(lambda: env.installs.StartInstall(_upload(env)),
+             StartRefusal.BUSY)
+    env.executor.stopping.set()
+    env.executor.RunAll()
+    _refused(lambda: env.installs.StartListingInstall(9, "other.tool"),
+             StartRefusal.UNAVAILABLE)
 
 
 def test_the_upload_file_is_removed_after_the_prepare(env):

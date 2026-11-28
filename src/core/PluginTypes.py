@@ -84,9 +84,10 @@ RESERVED_ENTRY_PREFIX = "@"
 FALLBACK_ERROR_CODE = "error"
 # The official plugin repositories' numeric GitHub ids (D7: a taguyan. id
 # installs only from these; PluginRegistry.Check's id_reserved and
-# PluginInstaller.DecideSource share it). Empty until the first official
-# plugin repository exists.
-OFFICIAL_REPO_IDS: frozenset = frozenset()
+# PluginInstaller.DecideSource share it; PluginListing drops a taguyan.
+# plugin row from any other). 1472964788: the official taguyan.webhook's
+# repository.
+OFFICIAL_REPO_IDS: frozenset = frozenset({1472964788})
 
 
 # ── limits (contract_1.json "limits") ───────────────────────────────────
@@ -1046,12 +1047,15 @@ class InstallFailure:
 class InstallStatus:
     """An install as GET /api/v1/plugins/installs/<id> answers it.
     ``pending`` is PluginInstaller's PendingInstall (what the consent sheet
-    shows) once the zip is prepared, kept through installing / done."""
+    shows) once the zip is prepared, kept through installing / done.
+    ``progress`` (done, total) bytes of a listing install's download while
+    preparing, None otherwise (an upload's, before the download starts)."""
     install_id: str
     state: InstallState
     plugin_id: Optional[str] = None
     pending: Any = None
     failure: Optional[InstallFailure] = None
+    progress: Optional[Tuple[int, int]] = None
 
 
 @dataclass(frozen=True)
@@ -1550,6 +1554,12 @@ class PluginInstalls(Protocol):
     def StartInstall(self, uploadId: str) -> InstallStatus:
         """Prepare the upload's install (a TaskExecutor job): PREPARING."""
 
+    def StartListingInstall(self, repoId: int,
+                            listedId: str) -> InstallStatus:
+        """Prepare a listed plugin's install (a TaskExecutor job:
+        PluginInstaller.PrepareFromListing): PREPARING, with the download's
+        ``progress``."""
+
     def Status(self, installId: str) -> InstallStatus:
         """The install's state."""
 
@@ -1612,10 +1622,12 @@ class ReleaseNetwork(Protocol):
         autona-plugin.json`` (at most RELEASE_DESCRIPTOR_MAX_BYTES)."""
 
     def Download(self, name: str, tag: str, zipName: str, target: str,
-                 size: int) -> None:
+                 size: int, progress: Optional[Callable[[int, int], None]]
+                 = None) -> None:
         """``https://github.com/<name>/releases/download/<tag>/<zipName>``
         to ``target`` (``<id>.part``; resumed when it is there), ``size``
-        bytes."""
+        bytes; ``progress(done, size)`` after each chunk when given (the
+        installer passes it only when it has one)."""
 
 
 # What a run's job folder holds (contract_1.json manifest_paths.job_files).

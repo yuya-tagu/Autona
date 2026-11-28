@@ -492,7 +492,7 @@ def test_check_5_of_the_validator_on_synthetic_zips(tmp_path):
     kit, and nothing else outside _internal/) and carry every
     required file under _internal/ (empty): one passes, and one lacking a
     required file, one per forbidden pattern and one over the size cap
-    each throw for that reason. Check 6 (ADR-006 A7) too: a zip carrying
+    each throw for that reason. Checks 6 (ADR-006 A7) and 7 (ADR-009 C.7) too: a zip carrying
     the archive clipper's worker (installed by Autona, never shipped) or
     its install's leftovers throws; a file merely named alike does not."""
     required = _validator_required()
@@ -544,6 +544,18 @@ def test_check_5_of_the_validator_on_synthetic_zips(tmp_path):
         case(f"worker_{i}", [*base, entry],
              ("THROW", "archive clipper's worker", entry))
     case("worker_named_alike", [*base, "Autona/vodsplit-worker.txt"], ("OK",))
+    # Check 7 (ADR-009 C.7): installed plugins and their data, tracked or
+    # not; the listing shipped in _internal/assets is not one.
+    for i, entry in enumerate((
+            "Autona/plugins/someone.tool/plugin.json",
+            "Autona/Plugins/someone.tool/worker.exe",
+            "Autona/plugins.part",
+            "Autona/plugins.new/x",
+            "Autona/user_data/plugins/_listing.json")):
+        case(f"plugins_{i}", [*base, entry],
+             ("THROW", "installed plugins", entry))
+    case("plugins_named_alike",
+         [*base, "Autona/_internal/assets/plugins.json"], ("OK",))
 
     driver = tmp_path / "driver.ps1"
     driver.write_text(_CHECK_5_DRIVER, encoding="utf-8")

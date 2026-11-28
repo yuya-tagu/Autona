@@ -923,6 +923,9 @@ THREADS_LEFT = {
     # The plugin hooks' dispatcher (ADR-009 E.1): one, daemon, started with
     # it on the desktop; the triggers queue to it inside StateManager.lock.
     ("src/core/PluginHooks.py", "PluginHooks._StartThread", "Thread"),
+    # The listing's timer (ADR-009 C.5, P5b): one, daemon, started on the
+    # desktop; it only waits and submits the fetch, an executor job.
+    ("src/core/PluginListing.py", "PluginListing.Start", "Thread"),
     # The updater's QThreads (auto-update is not touched). The asset
     # guide's two (the index fetch, the download) went in ADR-005 S-final
     # SF-3b: core's AssetPackService runs them as TaskExecutor jobs.

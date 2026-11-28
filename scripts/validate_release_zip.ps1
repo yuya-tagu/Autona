@@ -59,6 +59,13 @@
        overwrite the one the operator installed (another version, maybe a
        format this Autona's page no longer matches).
 
+    7. Plugin check (ADR-009 C.7): nothing under plugins/ or
+       user_data/plugins/ (nor an install's leftovers plugins.part / .new /
+       .old). Installed plugins, their settings, secrets and the listing's
+       copy are the operator's; the update helper copies the zip over the
+       install, so one in it would overwrite theirs. The listing shipped
+       with Autona is _internal/assets/plugins.json, not under these.
+
     Run automatically by gen_release.ps1 and publish_release.ps1. When
     publishing manually with `gh release create` (release runbook step 8),
     run this script on the zip first.
@@ -197,6 +204,18 @@ try {
         if ($worker.Count -gt 0) {
             $sample = ($worker | Select-Object -First 5 | ForEach-Object { $_.FullName }) -join ", "
             throw ("release zip ships the archive clipper's worker (it is installed separately and would overwrite the installed one): {0}" `
+                -f $sample)
+        }
+
+        # Check 7: no installed plugin, nor a plugin's data, in the zip (see
+        # the header). Check 2 drops untracked ones already; this holds even
+        # for tracked ones. Case-insensitive, as Windows resolves it.
+        $plugins = @($entries | Where-Object {
+                $_.FullName -match "^Autona/(user_data/)?plugins(/|\.(part|new|old)(/|$))"
+            })
+        if ($plugins.Count -gt 0) {
+            $sample = ($plugins | Select-Object -First 5 | ForEach-Object { $_.FullName }) -join ", "
+            throw ("release zip ships installed plugins (they are the operator's; the update would overwrite them): {0}" `
                 -f $sample)
         }
 

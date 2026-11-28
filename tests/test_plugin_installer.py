@@ -1206,6 +1206,31 @@ def test_a_listing_install_downloads_checks_and_records(env):
     assert _record(env)["sha256"] == _sha(path)
 
 
+def test_a_listing_install_hands_its_progress_to_the_download(env):
+    # P5b: the coordinator's progress reaches the network's Download (and
+    # without one, Download is called as before: no progress argument).
+    path = _plugin_zip(env.tmp / "a.zip")
+    _release(env, path)
+    handed = []
+    download = env.network.Download
+
+    def withProgress(name, tag, zipName, target, size, progress=None):
+        handed.append(progress)
+        download(name, tag, zipName, target, size)
+        if progress is not None:
+            progress(size, size)
+
+    env.network.Download = withProgress
+    seen = []
+    env.installer.PrepareFromListing(
+        REPO_ID, PLUGIN, progress=lambda done, total: seen.append(
+            (done, total)))
+    assert len(handed) == 1 and handed[0] is not None
+    assert seen == [(os.path.getsize(path), os.path.getsize(path))]
+    env.installer.PrepareFromListing(REPO_ID, PLUGIN)
+    assert handed[1] is None
+
+
 def test_a_listing_whose_descriptor_names_another_id_stops(env):
     path = _plugin_zip(env.tmp / "a.zip")
     _release(env, path)

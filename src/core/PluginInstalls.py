@@ -23,6 +23,11 @@ PluginInstaller.
   for consent discards the waiting one. Cancel discards the sheet; one
   cancelled while preparing is discarded when its job ends (a new install
   waits for that job).
+- **An install from the listing** (``StartListingInstall``, P5b): the same
+  states, its PREPARING job PrepareFromListing (the repository's name by
+  its id, the release descriptor, the download to ``<id>.part``, then as a
+  zip's); while it downloads, the status carries ``progress`` (done, total
+  bytes).
 - **The enable** (``SetEnabled``): an installed plugin only (never the
   built-in or a dev one). A disable is held (PluginJobs.Hold): written,
   its runs cancelled, then given back -- a start planned before the write
@@ -41,7 +46,8 @@ PluginInstaller.
 - **The blocklist** (``SetBlocklist`` / ``Blocklist`` / ``BlockedReason``):
   the rows in effect (``ReadListingBlocklist``: the previous copy
   ``user_data/plugins/_listing.json``, else the copy shipped with Autona;
-  fetching it is P5b's). The registry's ``blockedBy`` and the installer's
+  PluginListing reads them at launch and sets each fetched one). The
+  registry's ``blockedBy`` and the installer's
   ``blocklist`` read them; an installed plugin newly matching has its runs
   cancelled (under a hold, as a disable) and its hooks forgotten (BLOCKED).
   A dev folder and the built-in are never blocked. install.json's reads
@@ -156,11 +162,16 @@ class _Install:
         self.pluginId = None
         self.pending = None
         self.failure = None
+        # (done, total) bytes of a listing's download while preparing.
+        self.progress = None
 
     def Status(self):
         return InstallStatus(install_id=self.id, state=self.state,
                              plugin_id=self.pluginId, pending=self.pending,
-                             failure=self.failure)
+                             failure=self.failure,
+                             progress=self.progress
+                             if self.state == InstallState.PREPARING
+                             else None)
 
 
 class PluginInstalls:
@@ -450,6 +461,39 @@ class PluginInstalls:
 
     # ── an install ─────────────────────────────────────────────────────
 
+    def _BeginInstallLocked(self):
+        """A new install in place of the one there (under the lock): BUSY
+        while one prepares or commits; a sheet waiting is declined (the
+        caller discards its pending, outside the lock). (the install, the
+        declined one or None)."""
+        current = self._install
+        if self._installJobs or (current is not None and current.state in (
+                InstallState.PREPARING, InstallState.INSTALLING)):
+            raise PluginInstallsError(StartRefusal.BUSY,
+                                      "an install is going")
+        waiting = current if current is not None \
+            and current.state == InstallState.CONSENT else None
+        if waiting is not None:
+            waiting.state = InstallState.CANCELLED
+        install = _Install(secrets.token_urlsafe(12))
+        self._install = install
+        self._installJobs += 1
+        return install, waiting
+
+    def _Launch(self, install, waiting, prepare, path):
+        """The prepare's job submitted (``prepare()`` -> PendingInstall);
+        ``path`` the upload's file removed at its end (None: a listing's)."""
+        if waiting is not None and waiting.pending is not None:
+            # One sheet at a time: the one waiting is declined.
+            self._installer.Discard(waiting.pending)
+        if not self._Submit(lambda: self._Prepare(install, path, prepare),
+                            "plugin install: prepare",
+                            lambda: self._Settle(install, path, None,
+                                                 InstallError("stopped"))):
+            self._Settle(install, path, None, InstallError("stopped"))
+        with self._lock:
+            return install.Status()
+
     def StartInstall(self, uploadId: str) -> InstallStatus:
         self._Ready()
         with self._lock:
@@ -459,37 +503,46 @@ class PluginInstalls:
                 raise PluginInstallsError(StartRefusal.BUSY,
                                           "an install is going")
             slot, expired = self._HeldUpload(uploadId, take=True)
-            if slot is None:
-                waiting = None
-            else:
-                waiting = current if current is not None \
-                    and current.state == InstallState.CONSENT else None
-                if waiting is not None:
-                    waiting.state = InstallState.CANCELLED
-                install = _Install(secrets.token_urlsafe(12))
-                self._install = install
-                self._installJobs += 1
+            if slot is not None:
+                install, waiting = self._BeginInstallLocked()
         if expired is not None:
             self._RemoveFile(expired["path"])
         if slot is None:
             raise PluginInstallsError(StartRefusal.NOT_FOUND,
                                       "no such upload")
-        if waiting is not None and waiting.pending is not None:
-            # One sheet at a time: the one waiting is declined.
-            self._installer.Discard(waiting.pending)
         path = slot["path"]
-        if not self._Submit(lambda: self._Prepare(install, path),
-                            "plugin install: prepare",
-                            lambda: self._Settle(install, path, None,
-                                                 InstallError("stopped"))):
-            self._Settle(install, path, None, InstallError("stopped"))
-        with self._lock:
-            return install.Status()
+        return self._Launch(install, waiting,
+                            lambda: self._installer.PrepareFromZip(path),
+                            path)
 
-    def _Prepare(self, install, path):
+    def StartListingInstall(self, repoId: int,
+                            listedId: str) -> InstallStatus:
+        """An install from the listing (C.3 steps 1-4: PrepareFromListing
+        as the prepare's job, its download's bytes as the status's
+        ``progress``); then the same consent and commit as an upload's.
+        The route found the plugin row (``repoId`` and its id)."""
+        self._Ready()
+        with self._lock:
+            install, waiting = self._BeginInstallLocked()
+
+        def progress(done, total):
+            # A cancel while it downloads ends the download at its next
+            # chunk (the .part is kept for a later install to resume).
+            with self._lock:
+                if install.state == InstallState.CANCELLED:
+                    raise InstallError("stopped")
+                if install.state == InstallState.PREPARING:
+                    install.progress = (int(done), int(total))
+
+        return self._Launch(
+            install, waiting,
+            lambda: self._installer.PrepareFromListing(
+                repoId, listedId, progress=progress), None)
+
+    def _Prepare(self, install, path, prepare):
         pending, error = None, None
         try:
-            pending = self._installer.PrepareFromZip(path)
+            pending = prepare()
         except Exception as caught:  # an InstallError, or the unexpected
             error = caught
             if not isinstance(caught, InstallError):
@@ -498,11 +551,14 @@ class PluginInstalls:
         self._Settle(install, path, pending, error)
 
     def _Settle(self, install, path, pending, error):
-        """The prepare's end: the upload's file removed; CONSENT, FAILED,
-        or -- cancelled meanwhile -- the staged folder discarded."""
-        self._RemoveFile(path)
+        """The prepare's end: the upload's file removed (an upload's);
+        CONSENT, FAILED, or -- cancelled meanwhile -- the staged folder
+        discarded."""
+        if path is not None:
+            self._RemoveFile(path)
         with self._lock:
             self._installJobs = max(0, self._installJobs - 1)
+            install.progress = None
             cancelled = install.state == InstallState.CANCELLED
             if not cancelled:
                 if error is not None:

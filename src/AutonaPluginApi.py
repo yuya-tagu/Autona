@@ -70,9 +70,21 @@ are its jobs, which scan the registry and refresh the hooks themselves
 removal's failure is its ``error`` {reason, code, problems, detail}
 (contract_1.json install.errors), not a refusal of the GET.
 
-Routes whose part is not in the contract yet (the listing, the update
-check) answer 503 ``unavailable``: their stage's wiring gives them a part
-(ADR-009 D10).
+The listing (P5b) is PluginListing's: GET listing answers what is in hand
+(``?refresh=1``: a fetch first, PluginListing's floor and wait), each
+row with whether that plugin is installed (the registry's installed ones,
+not a dev folder or the built-in), its version and its block's reason (an
+installed one's through PluginInstalls.BlockedReason, one not installed by
+PluginListing.RowBlockedReason). An install from it names the row
+(``listing_id``): a plugin row's repository id goes to
+PluginInstalls.StartListingInstall; an id not listed is not_found, a
+template / tool row invalid_request. A consent sheet says
+``listing_mismatch`` when its id is a listed plugin's and its source is
+not that row's repository (C.3: "not the listed one").
+
+Routes whose part is not in the contract yet (the update check, an
+install's ``update``) answer 503 ``unavailable``: their stage's wiring
+gives them a part (ADR-009 D10).
 
 No Qt; nothing is made, read or written on import (pitfalls #1).
 """
@@ -94,6 +106,7 @@ from .AutonaApiV1 import (BODY_NONE, CONFLICT, INVALID_ARGUMENT, NOT_FOUND,
 from .core.PluginInputs import ARCHIVE_JOB_ID_PATTERN
 from .core.PluginInstalls import PluginInstallsError
 from .core.PluginJobs import RecordJson
+from .core.PluginListing import KIND_PLUGIN
 from .core.PluginSettings import CheckFieldValue
 from .core.PluginTypes import (
     ACTION_FILLS, CONTEXT_ONLY_TYPES, DEV_FOLDER_ID_PATTERN, HOOK_KEY_PATTERN,
@@ -156,6 +169,7 @@ class PluginApiDeps:
       PluginTypes Protocols' parts (``hooks`` None headless);
     - ``installs``: PluginInstalls (the uploads, the installs, the
       enable, the removals: P5a);
+    - ``listing``: PluginListing (P5b: the listing's rows, its refresh);
     - ``resolvePick(fieldType, pickId) -> Optional[str]``: the host's pick
       ids (pickFile / pickFolder) -> the absolute path, as PluginSettings';
     - ``revealFile(path) -> bool``: open the folder of a file in Explorer
@@ -169,6 +183,7 @@ class PluginApiDeps:
     jobs: Any = None
     hooks: Any = None
     installs: Any = None
+    listing: Any = None
     resolvePick: Optional[Callable[[str, str], Optional[str]]] = None
     revealFile: Optional[Callable[[str], bool]] = None
     workDir: Optional[Callable[[], Optional[str]]] = None
@@ -963,7 +978,19 @@ def _FailureJson(failure):
             "detail": failure.detail}
 
 
-def _SheetJson(pending):
+def _ListingMismatch(deps, pending):
+    """Whether the sheet's id is a listed plugin's and its source is not
+    that row's repository (C.3). False without a listing."""
+    listing = deps.listing
+    if listing is None:
+        return False
+    listed = listing.ListedRepoId(pending.plugin_id)
+    source = pending.source
+    return listed is not None and not (
+        source.kind == "github" and source.repo_id == listed)
+
+
+def _SheetJson(deps, pending):
     """ConsentSheet (routes_v1.json types): what the consent screen shows
     (C.3 step 5). No path: the staged folder is not answered."""
     manifest = pending.manifest
@@ -976,7 +1003,9 @@ def _SheetJson(pending):
         "description": _TextOut(manifest.description),
         "homepage": bool(manifest.homepage),
         "source": {"kind": source.kind, "name": source.name},
-        "verified": bool(pending.verified), "sha256": pending.sha256,
+        "verified": bool(pending.verified),
+        "listing_mismatch": _ListingMismatch(deps, pending),
+        "sha256": pending.sha256,
         "zip_bytes": int(pending.zip_bytes),
         "size_bytes": int(pending.size_bytes),
         "decision": str(pending.decision),
@@ -989,13 +1018,17 @@ def _SheetJson(pending):
     }
 
 
-def _InstallJson(status):
+def _InstallJson(deps, status):
     """InstallStatus (routes_v1.json types)."""
+    progress = getattr(status, "progress", None)
     return {"install_id": status.install_id,
             "state": InstallState(status.state).value,
             "plugin_id": status.plugin_id,
-            "sheet": _SheetJson(status.pending)
+            "sheet": _SheetJson(deps, status.pending)
             if status.pending is not None else None,
+            "progress": {"done_bytes": int(progress[0]),
+                         "total_bytes": int(progress[1])}
+            if progress is not None else None,
             "error": _FailureJson(status.failure)}
 
 
@@ -1037,18 +1070,31 @@ def plugin_upload_drop(deps, upload_id):
 
 def plugin_install_create(deps):
     body = _Body(("upload_id", "listing_id", "update"))
-    if "listing_id" in body or "update" in body:
-        # P5b / P6.
+    if "update" in body:
+        # P6.
         raise _Unavailable("not available in this version")
+    if "listing_id" in body:
+        if "upload_id" in body:
+            raise _Invalid("upload_id or listing_id, not both")
+        listingId = body["listing_id"]
+        if not isinstance(listingId, str) or not listingId:
+            raise _Invalid("listing_id is a listing row's id")
+        row = _Part(deps, "listing").Row(listingId)
+        if row is None:
+            raise _NotFound("not in the listing")
+        if row.kind != KIND_PLUGIN:
+            raise _Invalid("only a plugin row is installed from here")
+        status = _Installs(deps, "StartListingInstall", row.repo_id, row.id)
+        return _Ok(_InstallJson(deps, status), status=202)
     uploadId = body.get("upload_id")
     if not isinstance(uploadId, str) or not uploadId:
         raise _Invalid("upload_id is required")
     status = _Installs(deps, "StartInstall", uploadId)
-    return _Ok(_InstallJson(status), status=202)
+    return _Ok(_InstallJson(deps, status), status=202)
 
 
 def get_plugin_install(deps, install_id):
-    return _Ok(_InstallJson(_Installs(deps, "Status", install_id)))
+    return _Ok(_InstallJson(deps, _Installs(deps, "Status", install_id)))
 
 
 def plugin_install_consent(deps, install_id):
@@ -1056,12 +1102,53 @@ def plugin_install_consent(deps, install_id):
     if not isinstance(body["consent_digest"], str):
         raise _Invalid("consent_digest is a string")
     status = _Installs(deps, "Consent", install_id, body["consent_digest"])
-    return _Ok(_InstallJson(status), status=202)
+    return _Ok(_InstallJson(deps, status), status=202)
 
 
 def plugin_install_cancel(deps, install_id):
     _Body(())
-    return _Ok(_InstallJson(_Installs(deps, "Cancel", install_id)))
+    return _Ok(_InstallJson(deps, _Installs(deps, "Cancel", install_id)))
+
+
+# ── P5b: the listing ────────────────────────────────────────────────────
+
+def _ListingRowJson(deps, row):
+    """ListingRow (routes_v1.json types). ``installed`` is an installed
+    plugin of the row's id (a dev folder's is not); ``blocked`` is the
+    installed one's block (its version and install.json, PluginInstalls),
+    else the row's own (RowBlocked)."""
+    version, blocked = None, None
+    if row.kind == KIND_PLUGIN:
+        registry = deps.registry
+        plugin = registry.Get(row.id) if registry is not None else None
+        if plugin is not None and plugin.badge != Badge.DEV:
+            manifest = plugin.report.manifest
+            version = manifest.version if manifest is not None else ""
+        installs = deps.installs
+        if version is not None and plugin.badge != Badge.BUILTIN \
+                and installs is not None:
+            blocked = installs.BlockedReason(row.id, version)
+        else:
+            blocked = deps.listing.RowBlockedReason(row)
+    return {"kind": row.kind, "id": row.id, "repo": row.repo,
+            "author": row.author, "summary": _TextOut(row.summary),
+            "listed_at": row.listed_at, "installed": version is not None,
+            "version": version or None,
+            "blocked": _TextOut(blocked) if blocked else None}
+
+
+def get_plugin_listing(deps):
+    listing = _Part(deps, "listing")
+    refresh = request.args.get("refresh")
+    if refresh not in (None, "", "0", "1", "true", "false"):
+        raise _Invalid("refresh is 1 or 0")
+    snapshot = listing.Refresh() if refresh in ("1", "true") \
+        else listing.Snapshot()
+    return _Ok({"source": snapshot.source,
+                "fetched_at": snapshot.fetched_at,
+                "failed": bool(snapshot.failed),
+                "rows": [_ListingRowJson(deps, row)
+                         for row in snapshot.rows]})
 
 
 def _Enable(deps, plugin_id, enabled):
@@ -1266,7 +1353,8 @@ ROUTES = (
      get_plugin_removal, _READ),
     ("POST", "/api/v1/plugins/<plugin_id>:remove", "plugin_remove",
      plugin_remove, _WRITE),
-    ("GET", "/api/v1/plugins/listing", "get_plugin_listing", _NotYet, _READ),
+    ("GET", "/api/v1/plugins/listing", "get_plugin_listing",
+     get_plugin_listing, _READ),
     ("POST", "/api/v1/plugins:checkUpdates", "plugin_updates_check", _NotYet,
      _WRITE),
     ("GET", "/api/v1/plugins/<plugin_id>/hooks", "get_plugin_hooks",

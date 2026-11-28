@@ -682,6 +682,37 @@ def test_a_dev_folder_with_an_installed_id_is_refused(tmp_path):
     assert not (tmp_path / "ud" / "plugins" / "dev.json").exists()
 
 
+def test_listed_is_the_listing_s_row_with_the_recorded_repository(tmp_path):
+    # P5b: listed only when install.json's source is github and the
+    # listing's row of the id has the same repo_id, read live (a fetch that
+    # changes the listing changes the badge without a scan).
+    _plugin(_app(tmp_path), _example())
+    rows = {}
+    sources = {"taguyan.webhook": OFFICIAL}
+    registry = _registry(tmp_path, listedRepoId=rows.get,
+                         installSource=lambda pluginId: sources[pluginId])
+    registry.Scan()
+
+    def badge():
+        return (registry.Get("taguyan.webhook").badge,
+                [e.badge for e in registry.Entries()][1])
+
+    # Not listed (no row): manual.
+    assert badge() == (T.Badge.MANUAL, T.Badge.MANUAL)
+    rows["taguyan.webhook"] = 1
+    assert badge() == (T.Badge.LISTED, T.Badge.LISTED)
+    # The row names another repository: manual.
+    rows["taguyan.webhook"] = 2
+    assert badge() == (T.Badge.MANUAL, T.Badge.MANUAL)
+    # A manual zip under a listed id stays manual.
+    rows["taguyan.webhook"] = 1
+    sources["taguyan.webhook"] = T.InstallSource("manual")
+    registry.Scan()
+    assert badge() == (T.Badge.MANUAL, T.Badge.MANUAL)
+    # The built-in is never listed / manual.
+    assert registry.Entries()[0].badge == T.Badge.BUILTIN
+
+
 def test_a_dev_folder_with_the_builtins_or_another_dev_id_is_refused(tmp_path):
     first = _dev(tmp_path, "first", "me.same")
     second = _dev(tmp_path, "second", "me.same")
