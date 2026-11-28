@@ -1,19 +1,78 @@
-# Checks every pull request and every push to main: the Python suite, the
-# web UI and the browser E2E against the headless app. Nothing here builds
-# the exe or publishes anything (that is build_release.yml, run by hand).
+# Checks every pull request: the Python suite, the web UI and the browser E2E
+# against the headless app. Nothing here builds the exe or publishes anything
+# (that is build_release.yml, run by hand).
+#
+# Not on push to main: main only changes through PRs whose CI must be green
+# (branch protection), so re-running everything after the merge doubled the
+# Actions minutes (Windows runners count twice). What that re-run still caught
+# is two PRs that pass alone but clash once both are in (protection is not
+# strict: a green PR merges without re-testing against a newer main). That is
+# accepted: the next PR's CI or the weekly run catches it. The weekly schedule
+# on main is also the serial net (python-serial) and refreshes the caches PRs
+# read (a cache saved by one PR is not visible to another; main's are), so
+# after a dependency change PRs miss the pip/npm cache until it runs (or run
+# it by hand: workflow_dispatch).
 name: CI
 
 on:
     pull_request:
-    push:
-        branches: [main]
+    workflow_dispatch:
+    schedule:
+        - cron: "17 18 * * 0" # Mondays 03:17 JST (off the hour: on-the-hour schedules are delayed)
+
+# A new push to a PR cancels the run still going for its previous commit.
+# Only PRs: a manual run must not cancel the weekly one (both run on main).
+concurrency:
+    group: ci-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
     contents: read
 
 jobs:
+    # Docs-only PRs (Markdown under docs/, harness files under .claude/) skip
+    # the test jobs. Skipping per job, not with paths-ignore: a workflow that
+    # never starts leaves the required checks pending and the PR unmergeable,
+    # while a skipped job satisfies them. docs/plugins/*.json and the layout
+    # kit's .md files are read by the tests, so they still count as code.
+    # Any doubt (not a PR, or the file list could not be read) means "code":
+    # the jobs below run unless this says false.
+    changes:
+        name: Detect changes
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            pull-requests: read
+        outputs:
+            code: ${{ steps.filter.outputs.code }}
+        steps:
+            - id: filter
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR: ${{ github.event.pull_request.number }}
+              run: |
+                  if [ -z "$PR" ]; then
+                      echo "code=true" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
+                      echo "code=true" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  # A rename counts by both paths (src/x.py -> docs/x.md is code).
+                  # An empty list is a doubt too: run.
+                  if [ -z "$files" ]; then
+                      echo "code=true" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  code=$(echo "$files" | grep -vE '^docs/.*\.md$|^\.claude/' | head -1)
+                  echo "First file outside the skip list: ${code:-none}"
+                  echo "code=$([ -n "$code" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
     python:
         name: Python tests
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
         # Same OS as the shipped app: the global-hotkey tests only run on
         # Windows (they skip elsewhere), and Qt/WebEngine behave as shipped.
         runs-on: windows-latest
@@ -55,7 +114,7 @@ jobs:
             # over min(4, cpu_count) plain pytest processes. tests/live (real
             # start.gg API) is excluded by the runner itself. The serial run
             # that catches order dependence between files is python-serial
-            # below (push to main only). tests/test_designer_runtime_contract.py
+            # below (weekly on main). tests/test_designer_runtime_contract.py
             # is included: node ships on windows-latest, its node-only tests are
             # pure (no web/node_modules, no network), and the jsdom ones skip
             # here (no web/node_modules); the web job runs them in full.
@@ -66,11 +125,12 @@ jobs:
 
     # The net the parallel run cannot be: one serial pytest process over the
     # whole suite, which catches order dependence between test files and
-    # anything a split hides. Only after a merge (push to main); not a required
-    # check, so a failure here is a follow-up, not a blocked PR.
+    # anything a split hides. Weekly on main (and by hand), not on PRs: it
+    # takes ~20 Windows minutes. Not a required check, so a failure here is a
+    # follow-up, not a blocked PR.
     python-serial:
         name: Python tests (serial)
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         runs-on: windows-latest
         timeout-minutes: 30
         env:
@@ -109,6 +169,8 @@ jobs:
     # command runs locally (CONTRIBUTING.md, "Code style") and in pre-commit.
     lint:
         name: Lint (ruff)
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:
@@ -129,6 +191,8 @@ jobs:
 
     web:
         name: Web UI build and tests
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
         runs-on: ubuntu-latest
         timeout-minutes: 20
         steps:
@@ -178,6 +242,8 @@ jobs:
 
     e2e:
         name: Browser E2E (headless app)
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
         # The Web UI and an OBS overlay in Chromium, against the real
         # `python main.py --headless` (web/e2e, ADR-005 S3d). Windows, like
         # the shipped app: the helper stops the app with Ctrl+Break, which
