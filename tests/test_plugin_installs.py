@@ -120,8 +120,9 @@ class FakeInstaller:
         return Pending()
 
     def PrepareFromListing(self, repoId, listedId, *, progress=None,
-                           cancelled=None):
+                           cancelled=None, requireNewer=False):
         self.calls.append(("PrepareFromListing", repoId, listedId))
+        self.requireNewer = requireNewer
         for step in self.downloadSteps:
             # As the network's Download: cancelled looked at per chunk.
             if cancelled():
@@ -406,6 +407,7 @@ def test_a_listing_install_downloads_then_waits_for_consent(env):
     assert status.state is InstallState.PREPARING
     assert status.progress is None and env.executor.names[-1]
     env.executor.RunAll()
+    assert env.installer.requireNewer is False
     assert seen == [(512, 2048), (2048, 2048)]
     status = env.installs.Status(status.install_id)
     assert status.state is InstallState.CONSENT
@@ -467,6 +469,8 @@ def test_an_update_installs_from_the_recorded_repository(env):
     # The recorded repository's id and the plugin's id: C.3 step 1 looks
     # its name up by the id, the descriptor's id must be the plugin's.
     assert ("PrepareFromListing", 7, PLUGIN) in env.installer.calls
+    # Only a release above the installed version (no_update otherwise).
+    assert env.installer.requireNewer is True
     status = env.installs.Status(status.install_id)
     assert status.state is InstallState.CONSENT
     env.installs.Consent(status.install_id, "d" * 64)

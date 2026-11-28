@@ -139,7 +139,7 @@ export const MOCK_SHEET: ConsentSheet = {
 export const MOCK_UPDATES: UpdateCheck = {
     checked_at: "2026-11-28T09:00:00+09:00", checking: false,
     updates: [{id: "taguyan.webhook", version: "1.0.0", latest: "1.1.0"}],
-    failed: ["me.sandbox"]};
+    failed: ["me.sandbox"], throttled: false};
 
 export function createMockPluginsApi(
     options: {runningReads?: number; installReads?: number;

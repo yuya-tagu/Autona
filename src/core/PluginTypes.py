@@ -548,6 +548,7 @@ INSTALL_ERROR_REASONS: Mapping[str, StartRefusal] = MappingProxyType({
     "builtin": StartRefusal.INVALID_REQUEST,
     "refuse_dev_id": StartRefusal.ID_TAKEN,
     "refuse_reserved": StartRefusal.INCOMPATIBLE,
+    "no_update": StartRefusal.NOT_FOUND,
     "failed": StartRefusal.UNAVAILABLE,
 })
 
@@ -1561,6 +1562,12 @@ class PluginInstalls(Protocol):
         """Prepare a listed plugin's install (a TaskExecutor job:
         PluginInstaller.PrepareFromListing): PREPARING, with the download's
         ``progress``."""
+
+    def StartUpdate(self, pluginId: str) -> InstallStatus:
+        """Prepare an update of an installed plugin from GitHub (P6): its
+        recorded repository's latest release, as a listing install that
+        fails no_update unless that release is above the installed
+        version. BUSY while a run of it goes."""
 
     def Status(self, installId: str) -> InstallStatus:
         """The install's state."""

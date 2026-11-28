@@ -26,8 +26,13 @@ hand after (``checking`` when it is still going).
 
 A check whose every read failed for the network (offline) keeps the last
 check's time and its updates: the next page open tries again (the floor
-holds it to once a minute). Each plugin's failure is kept by its code
-(FAILURE_CODES; never a URL or a value).
+holds it to once a minute). A plugin whose read failed for the network
+keeps its last update row. Each plugin's failure is kept by its code
+(FAILURE_CODES; never a URL or a value); ``no_source`` (install.json names
+no repository) is kept in the file and the log but not answered as failed.
+A forced check refused by the floor answers ``throttled``. The rows of a
+plugin forgotten while a check reads, or no longer installed when it ends,
+are not put back.
 
 What is kept
 ------------
@@ -51,6 +56,7 @@ counts and outcomes, never a path, a URL or a value (E.3).
 Nothing is made, read or written on import (pitfalls #1); no Qt.
 """
 
+import dataclasses
 import json
 import os
 import threading
@@ -105,11 +111,13 @@ class UpdateRow:
 class UpdatesSnapshot:
     """``checked_at`` (ISO 8601 with offset, or None: never checked),
     ``checking`` (a check is going), the updates and the ids whose last
-    read failed -- both of plugins installed from GitHub now."""
+    read failed -- both of plugins installed from GitHub now --, and
+    ``throttled`` (a forced check not read: within the floor)."""
     checked_at: Optional[str]
     checking: bool
     updates: Tuple[UpdateRow, ...]
     failed: Tuple[str, ...]
+    throttled: bool = False
 
 
 # ── pure parts ──────────────────────────────────────────────────────────
@@ -200,6 +208,9 @@ class PluginUpdates:
         self._lastTry: Optional[float] = None
         self._going = None
         self._submitting = False
+        # Ids forgotten while the check going reads (its rows of them are
+        # not put back).
+        self._forgotten: set = set()
 
     # ── shared ─────────────────────────────────────────────────────────
 
@@ -339,8 +350,9 @@ class PluginUpdates:
             checked_at=self._Iso(checkedAt) if checkedAt is not None
             else None,
             checking=checking, updates=rows,
-            failed=tuple(sorted(pluginId for pluginId in failed
-                                if pluginId in plugins)))
+            failed=tuple(sorted(pluginId for pluginId, code in failed.items()
+                                if pluginId in plugins
+                                and code != NO_SOURCE)))
 
     def Latest(self, pluginId: Any) -> Optional[str]:
         """The latest version of an update of that plugin, or None (no
@@ -359,6 +371,7 @@ class PluginUpdates:
             return
         self._EnsureLoaded()
         with self._lock:
+            self._forgotten.add(pluginId)
             had = self._updates.pop(pluginId, None) is not None
             had = self._failed.pop(pluginId, None) is not None or had
         if had:
@@ -367,25 +380,27 @@ class PluginUpdates:
     # ── checking ───────────────────────────────────────────────────────
 
     def _Begin(self, force: bool):
-        """The check going (a Future), a new one submitted, or None (not
-        due: within the floor or -- not forced -- the interval, no
-        network, ending). Never under the lock."""
+        """(the check going (a Future), a new one submitted, or None -- not
+        due: within the floor or, not forced, the interval; no network;
+        ending --, whether a forced check was refused by the floor). Never
+        under the lock."""
         if self._latest is None or self._Stopping():
-            return None
+            return None, False
         self._EnsureLoaded()
         with self._lock:
             if self._going is not None and not self._going.done():
-                return self._going
+                return self._going, False
             now = self._monotonic()
-            if self._submitting or (
-                    self._lastTry is not None
-                    and now - self._lastTry < UPDATE_CHECK_FLOOR_SECONDS):
-                return None
+            if self._submitting:
+                return None, False
+            if self._lastTry is not None \
+                    and now - self._lastTry < UPDATE_CHECK_FLOOR_SECONDS:
+                return None, force
             if not force and self._checkedAt is not None:
                 age = self._clock() - self._checkedAt
                 # A time ahead of the clock (it was set back) is due.
                 if 0 <= age < UPDATE_CHECK_MIN_INTERVAL_SECONDS:
-                    return None
+                    return None, False
             previous, self._lastTry = self._lastTry, now
             self._submitting = True
         future = None
@@ -403,11 +418,13 @@ class PluginUpdates:
                     self._lastTry = previous
                 else:
                     self._going = future
-        return future
+        return future, False
 
     def _Run(self) -> None:
         """The job: each installed plugin from GitHub read, the results put
         in place and written."""
+        with self._lock:
+            self._forgotten = set()
         plugins = self._Now()
         updates, failed = {}, {}
         tried = read = 0
@@ -436,7 +453,18 @@ class PluginUpdates:
             logger.info("Plugin updates: the check stopped (ending)")
             return
         offline = tried > 0 and read == 0
+        # What is installed now (a removal / an install while it read).
+        now = {plugin.id for plugin in self._Now()}
         with self._lock:
+            for pluginId, code in failed.items():
+                # Not read this time: its last row stands.
+                if code == NETWORK_FAILED and pluginId in self._updates:
+                    updates[pluginId] = self._updates[pluginId]
+            gone = self._forgotten
+            updates = {key: value for key, value in updates.items()
+                       if key in now and key not in gone}
+            failed = {key: value for key, value in failed.items()
+                      if key in now and key not in gone}
             if not offline:
                 self._updates = updates
                 self._checkedAt = self._clock()
@@ -450,7 +478,7 @@ class PluginUpdates:
         """Check now when due (``force``: the 6 hours not waited; the floor
         still holds), waiting up to CHECK_WAIT_SECS; what is in hand
         after."""
-        future = self._Begin(bool(force))
+        future, throttled = self._Begin(bool(force))
         if future is not None:
             try:
                 future.result(timeout=CHECK_WAIT_SECS)
@@ -459,4 +487,6 @@ class PluginUpdates:
             except Exception as error:
                 logger.warning(f"Plugin updates: the check broke "
                                f"({type(error).__name__})")
-        return self.Snapshot()
+        snapshot = self.Snapshot()
+        return dataclasses.replace(snapshot, throttled=True) \
+            if throttled else snapshot

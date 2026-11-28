@@ -1298,7 +1298,8 @@ def _UpdatesJson(snapshot):
             "checking": bool(snapshot.checking),
             "updates": [{"id": row.id, "version": row.version,
                          "latest": row.latest} for row in snapshot.updates],
-            "failed": list(snapshot.failed)}
+            "failed": list(snapshot.failed),
+            "throttled": bool(snapshot.throttled)}
 
 
 def plugin_updates_check(deps):

@@ -112,6 +112,55 @@ describe("updates", () => {
             .toBeGreaterThan(reads), WAIT);
     });
 
+    test("an update with the same declarations is confirmed, not consented",
+         async () => {
+        // needs_consent false: the digest (no version) did not change.
+        const api = createMockPluginsApi({sheet: {
+            ...MOCK_SHEET, id: "taguyan.webhook", version: "1.1.0",
+            decision: "update", installed_version: "1.0.0",
+            needs_consent: false}});
+        const consent = jest.spyOn(api, "consentInstall");
+        show(api);
+        fireEvent.click(await screen.findByTestId(
+            "plugin-row-taguyan.webhook"));
+        fireEvent.click(await screen.findByTestId("plugin-update"));
+        await screen.findByTestId("plugin-sheet", {}, WAIT);
+        expect(screen.getByTestId("plugin-sheet-confirm").textContent).toBe(
+            "The declarations are the same as the previous version's."
+            + " Updates to v1.1.0.");
+        expect(screen.queryByTestId("plugin-sheet-consent")).toBeNull();
+        const approve = screen.getByTestId("plugin-install-approve");
+        expect(approve.disabled).toBe(false);
+        expect(approve.textContent).toBe("Update");
+        fireEvent.click(approve);
+        await waitFor(() => expect(consent).toHaveBeenCalledWith(
+            "in-1", MOCK_SHEET.consent_digest));
+    });
+
+    test("a forced check refused by the floor says so", async () => {
+        const api = createMockPluginsApi();
+        const check = jest.spyOn(api, "checkUpdates");
+        show(api);
+        await screen.findByTestId("plugin-update-chip-taguyan.webhook");
+        check.mockResolvedValueOnce({...MOCK_UPDATES, throttled: true});
+        fireEvent.click(screen.getByTestId("plugin-updates-check"));
+        await screen.findByText("Checked a moment ago. Try again in a minute.");
+    });
+
+    test("a check still running is asked again without force", async () => {
+        const api = createMockPluginsApi();
+        const check = jest.spyOn(api, "checkUpdates");
+        check.mockResolvedValueOnce({...MOCK_UPDATES, checking: true,
+                                     updates: []});
+        show(api);
+        await screen.findByTestId("plugin-updates-spinner");
+        await screen.findByTestId(
+            "plugin-update-chip-taguyan.webhook", {}, {timeout: 8000});
+        expect(check.mock.calls).toEqual([[false], [false]]);
+        await waitFor(() => expect(
+            screen.queryByTestId("plugin-updates-spinner")).toBeNull());
+    });
+
     test("a running plugin cannot be updated", async () => {
         const api = createMockPluginsApi();
         const real = api.detail;

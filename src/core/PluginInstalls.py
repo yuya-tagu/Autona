@@ -543,6 +543,9 @@ class PluginInstalls:
         as the prepare's job, its download's bytes as the status's
         ``progress``); then the same consent and commit as an upload's.
         The route found the plugin row (``repoId`` and its id)."""
+        return self._StartFromRepository(repoId, listedId, False)
+
+    def _StartFromRepository(self, repoId, listedId, requireNewer):
         self._Ready()
         with self._lock:
             install, waiting = self._BeginInstallLocked()
@@ -562,7 +565,8 @@ class PluginInstalls:
         return self._Launch(
             install, waiting,
             lambda: self._installer.PrepareFromListing(
-                repoId, listedId, progress=progress, cancelled=cancelled),
+                repoId, listedId, progress=progress, cancelled=cancelled,
+                requireNewer=requireNewer),
             None)
 
     def StartUpdate(self, pluginId: str) -> InstallStatus:
@@ -587,7 +591,12 @@ class PluginInstalls:
             raise PluginInstallsError(StartRefusal.BUSY,
                                       "a run of the plugin is going")
         logger.info(f"Plugin install: an update of {plugin.id} asked")
-        return self.StartListingInstall(record.source.repo_id, plugin.id)
+        # The release must be above the installed version (no_update:
+        # nothing downloaded). Its name is looked up by the recorded id, so
+        # it is the recorded repository's by construction (C.3's table:
+        # the same repo_id).
+        return self._StartFromRepository(record.source.repo_id, plugin.id,
+                                         True)
 
     def _Prepare(self, install, path, prepare):
         pending, error = None, None

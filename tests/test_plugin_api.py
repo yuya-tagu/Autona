@@ -1156,9 +1156,14 @@ def test_the_update_check_answers_what_is_in_hand(env):
                     "checking": False,
                     "updates": [{"id": PLUGIN, "version": "1.0.0",
                                  "latest": "1.2.0"}],
-                    "failed": ["other.tool"]}
+                    "failed": ["other.tool"], "throttled": False}
+    # A forced check within the minute says it was not read.
+    env.updates.snapshot = UpdatesSnapshot(
+        checked_at=None, checking=False, updates=(), failed=(),
+        throttled=True)
+    assert _data(env.client.post(f"{BASE}:checkUpdates",
+                                 json={"force": True}))["throttled"] is True
     # Not forced unless asked (the page's open / its button).
-    _data(env.client.post(f"{BASE}:checkUpdates", json={"force": True}))
     _data(env.client.post(f"{BASE}:checkUpdates", json={}))
     assert env.updates.checks == [False, True, False]
     for body in ({"force": 1}, {"force": "yes"}, {"x": True}):
@@ -1460,7 +1465,8 @@ FAILURE_KEYS = {"reason", "code", "problems", "detail"}
 LISTING_KEYS = {"source", "fetched_at", "failed", "rows"}
 LISTING_ROW_KEYS = {"kind", "id", "repo", "author", "summary", "listed_at",
                     "installed", "version", "blocked"}
-UPDATES_KEYS = {"checked_at", "checking", "updates", "failed"}
+UPDATES_KEYS = {"checked_at", "checking", "updates", "failed",
+                "throttled"}
 REMOVAL_KEYS = {"state", "error", "data_bytes", "runs", "runs_bytes",
                 "out_bytes", "work_folder"}
 # routes_v1 DevState's folder {id, name}, plus from_env (the env's folders

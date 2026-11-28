@@ -132,8 +132,13 @@ export const RELOAD_TIMEOUT_MS = 90000;
 // to 30 s, so the page waits longer than that for the host's answer.
 export const LISTING_TIMEOUT_MS = 45000;
 
-// The check fetches the listing: the host waits up to 30 s for it.
+// The check fetches, for each plugin installed from GitHub, the latest
+// release of the repository it came from: the host waits up to 30 s for it.
 export const UPDATE_CHECK_TIMEOUT_MS = 45000;
+// A check the host is still running after its wait (checking: true) is
+// asked again, without force, this often and this many times.
+export const UPDATE_CHECK_REPOLL_MS = 5000;
+export const UPDATE_CHECK_REPOLLS = 3;
 
 function enc(part: string): string {
     return encodeURIComponent(part);

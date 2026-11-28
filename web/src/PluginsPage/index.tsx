@@ -14,7 +14,12 @@ import {FeedbackProvider, showSnackbar} from "../ScoreboardPage/Feedback";
 import {usePanelShell} from "../PanelShell/context";
 import {useShellAccess} from "../PanelShell/useShellAccess";
 import {CardFrame, GuideFrame, Note} from "../GuidePages/parts";
-import {PluginsApi, httpPluginsApi} from "./pluginsApi";
+import {
+    PluginsApi,
+    UPDATE_CHECK_REPOLLS,
+    UPDATE_CHECK_REPOLL_MS,
+    httpPluginsApi,
+} from "./pluginsApi";
 import {PluginListItem, UpdateCheck} from "./pluginTypes";
 import {
     pluginText,
@@ -47,8 +52,15 @@ function PluginsContent({api}: {api: PluginsApi}) {
     // Bumped when an install / update ended: the open detail reads again.
     const [reloadKey, setReloadKey] = React.useState(0);
     const alive = React.useRef(true);
+    // The re-ask while the host is still reading (checking: true), and the
+    // generation that drops an older chain's answers once a new check began.
+    const pollTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const checkGeneration = React.useRef(0);
     React.useEffect(() => () => {
         alive.current = false;
+        if (pollTimer.current !== null) {
+            clearTimeout(pollTimer.current);
+        }
     }, []);
 
     const read = React.useCallback(() => {
@@ -64,20 +76,44 @@ function PluginsContent({api}: {api: PluginsApi}) {
     }, []);
 
     const checkUpdates = React.useCallback((force: boolean) => {
+        if (pollTimer.current !== null) {
+            clearTimeout(pollTimer.current);
+            pollTimer.current = null;
+        }
+        const generation = ++checkGeneration.current;
+        const current = () => alive.current
+            && generation === checkGeneration.current;
         setChecking(true);
-        api.checkUpdates(force).then((next) => {
-            if (alive.current) {
+        // The host answers after waiting up to 30 s; a check still running
+        // then is asked again (never forced: the floor would refuse it).
+        const ask = (askForce: boolean, polls: number) => {
+            api.checkUpdates(askForce).then((next) => {
+                if (!current()) {
+                    return;
+                }
                 setUpdates(next);
-            }
-        }, () => {
-            if (force && alive.current) {
-                onError(i18n.t("plugins_updates_check_failed"));
-            }
-        }).finally(() => {
-            if (alive.current) {
+                if (askForce && next.throttled) {
+                    showSnackbar(i18n.t("plugins_updates_throttled"), "info");
+                }
+                if (next.checking && polls < UPDATE_CHECK_REPOLLS) {
+                    pollTimer.current = setTimeout(() => {
+                        pollTimer.current = null;
+                        ask(false, polls + 1);
+                    }, UPDATE_CHECK_REPOLL_MS);
+                    return;
+                }
                 setChecking(false);
-            }
-        });
+            }, () => {
+                if (!current()) {
+                    return;
+                }
+                if (askForce) {
+                    onError(i18n.t("plugins_updates_check_failed"));
+                }
+                setChecking(false);
+            });
+        };
+        ask(force, 0);
     }, [api, onError]);
     // Not outside the shared view: the route is SHELL.
     React.useEffect(() => {

@@ -189,16 +189,50 @@ def test_nothing_is_read_within_six_hours_unless_forced(env):
 
 
 def test_a_forced_check_is_still_one_a_minute(env):
-    env.updates.Check(force=True)
+    assert env.updates.Check(force=True).throttled is False
     env.Pass(UPDATE_CHECK_FLOOR_SECONDS - 1)
     env.releases["someone/tool"] = _descriptor(version="1.3.0")
     snapshot = env.updates.Check(force=True)
-    # Not read: what is in hand.
+    # Not read: what is in hand, and said so.
     assert len(env.reads) == 2
     assert snapshot.updates[0].latest == "1.2.0"
+    assert snapshot.throttled is True
+    # Not forced, the floor is not news (the 6 hours hold it anyway).
+    assert env.updates.Check().throttled is False
     env.Pass(1)
-    assert env.updates.Check(force=True).updates[0].latest == "1.3.0"
+    snapshot = env.updates.Check(force=True)
+    assert snapshot.updates[0].latest == "1.3.0"
+    assert snapshot.throttled is False
     assert len(env.reads) == 4
+
+
+def test_a_plugin_not_read_this_time_keeps_its_update(env):
+    env.updates.Check()
+    env.Pass(UPDATE_CHECK_MIN_INTERVAL_SECONDS)
+    env.releases["someone/tool"] = OSError("reset")
+    env.releases["else/tool"] = _descriptor(OTHER, "2.1.0")
+    snapshot = env.updates.Check()
+    assert snapshot.updates == (UpdateRow(OTHER, "2.0.0", "2.1.0"),
+                                UpdateRow(PLUGIN, "1.0.0", "1.2.0"))
+    assert snapshot.failed == (PLUGIN,)
+
+
+def test_a_plugin_forgotten_or_removed_while_it_reads_is_not_put_back(
+        env):
+    def read(name):
+        if name == "someone/tool":
+            # Updated while the check reads: its rows are forgotten.
+            env.updates.Forget(PLUGIN)
+            raise OSError("reset")
+        # Removed while the check reads.
+        env.installed.pop()
+        return _descriptor(OTHER, "9.0.0")
+
+    env.updates._latest = read
+    snapshot = env.updates.Check()
+    assert snapshot.updates == () and snapshot.failed == ()
+    data = json.loads(env.path.read_text(encoding="utf-8"))
+    assert data["updates"] == {} and data["failed"] == {}
 
 
 def test_the_six_hours_are_kept_across_launches(env):
@@ -225,10 +259,11 @@ def test_a_time_ahead_of_the_clock_is_due(env):
 
 def test_a_check_going_is_waited_for_not_doubled(tmp_path):
     env = Env(tmp_path, executor=SyncExecutor(hold=True))
-    future = env.updates._Begin(False)
+    future, throttled = env.updates._Begin(False)
+    assert throttled is False
     assert env.updates.Snapshot().checking is True
     # A second asker gets the same check.
-    assert env.updates._Begin(True) is future
+    assert env.updates._Begin(True) == (future, False)
     assert env.executor.submitted == ["plugin updates"]
     env.executor.release()
     assert env.updates.Snapshot().checking is False
@@ -258,7 +293,8 @@ def test_each_failure_is_kept_by_its_plugin(env):
     env.releases["o/bad"] = _descriptor("not.this", "9.9.9")
     snapshot = env.updates.Check()
     assert snapshot.updates == (UpdateRow(PLUGIN, "1.0.0", "1.2.0"),)
-    assert snapshot.failed == ("bad.desc", OTHER, "no.name")
+    # install.json naming no repository is the file's and the log's only.
+    assert snapshot.failed == ("bad.desc", OTHER)
     data = json.loads(env.path.read_text(encoding="utf-8"))
     assert data["failed"] == {"bad.desc": ID_MISMATCH,
                               OTHER: "network_failed", "no.name": NO_SOURCE}
