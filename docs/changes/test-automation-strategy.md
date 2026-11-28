@@ -15,7 +15,7 @@
 | L-live | `tests/live/`（`AUTONA_LIVE_TESTS=1` でオプトイン） | Start.gg 実大会の API 形状。疎通不能・大会消失は skip、データ形状の変化は fail |
 
 - L1〜L5 は `pytest` と `npm test` の 2 コマンドで自走できる。L6 は先に `npm run build` が要る
-- 全量は並列ランナー `scripts/run_tests_parallel.py`（test ファイルを前回の実測時間で 4 つ前後に分け、各々を普通の pytest プロセスで走らせる。pytest-xdist は Qt が壊れるので使わない）。CI は PR で同じ並列ランナー、main への push では直列の `Python tests (serial)` も走る
+- 全量は並列ランナー `scripts/run_tests_parallel.py`（test ファイルを前回の実測時間で 4 つ前後に分け、各々を普通の pytest プロセスで走らせる。pytest-xdist は Qt が壊れるので使わない）。CI は PR で同じ並列ランナー、直列の `Python tests (serial)` は main 上の週次 schedule と手動実行で走る（main への push では CI を回さない）
 - 小さな変更は影響範囲のテストだけを回す。`QT_QPA_PLATFORM=offscreen python -m pytest tests/test_xxx.py`
 
 ## L2: `autonaApp` fixture（`tests/conftest.py`）
