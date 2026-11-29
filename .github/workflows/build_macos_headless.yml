@@ -1,0 +1,181 @@
+# Builds the macOS headless trial build (Apple Silicon) and smoke-tests it:
+# `--headless` -- the state, the tournament provider and the web server, no
+# window -- frozen with packaging/autona-macos-headless.spec. Uploads the zip
+# as a workflow artifact only: nothing is published (the owner hands it out),
+# and the Windows build, its release and the in-app updater are untouched
+# (build_release.yml, packaging/autona.spec).
+#
+# By hand (workflow_dispatch) or a push to build/macos-headless only, never
+# on every PR: macOS runners bill at 10x for a private repository.
+name: Build macOS headless
+
+on:
+    workflow_dispatch:
+    push:
+        branches: ["build/macos-headless"]
+
+permissions:
+    contents: read
+
+jobs:
+    build:
+        name: Build and smoke-test
+        # Apple Silicon (arm64): PyInstaller builds for the runner's arch.
+        runs-on: macos-latest
+        timeout-minutes: 45
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+              with:
+                  lfs: true
+
+            - name: Set up Python
+              uses: actions/setup-python@v5
+              with:
+                  # Same as CI and the Windows release build.
+                  python-version: "3.12"
+
+            - name: Set up Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "20"
+
+            - name: Install Python dependencies
+              run: pip install -r requirements.txt pyinstaller
+
+            # CI=false: Actions sets CI=true, which makes react-scripts fail
+            # the build on ESLint warnings (as in build_release.yml).
+            - name: Build Web UI
+              env:
+                  CI: "false"
+              run: |
+                  cd web
+                  npm ci
+                  npm run build
+
+            # The plugin listing the spec takes into _internal/assets/
+            # (ADR-009 C.5), as the Windows release build fetches it.
+            - name: Fetch the plugin listing
+              run: python scripts/fetch_plugins_listing.py
+
+            - name: Read the version
+              run: |
+                  version=$(python -c "import json; print(json.load(open('assets/versions.json', encoding='utf-8'))['program'])")
+                  echo "AUTONA_VERSION=$version" >> "$GITHUB_ENV"
+                  echo "ZIP_NAME=autona-macos-arm64-headless-v$version.zip" >> "$GITHUB_ENV"
+
+            # onedir: dist/Autona/Autona (console executable) + _internal/.
+            - name: Build the executable
+              run: |
+                  pyinstaller --noconfirm packaging/autona-macos-headless.spec
+                  file dist/Autona/Autona
+
+            # The folder the user unpacks: the executable and _internal/,
+            # and beside them what Autona reads from its own folder -- as
+            # gen_release.ps1 lays the Windows zip out: the git-tracked
+            # assets/ layout/ user_data/ (never what a run wrote there),
+            # web/build, the legal documents -- plus README-macOS.txt.
+            # assets/versions.json is inside _internal/ (the spec's), as on
+            # Windows. ditto keeps the Qt frameworks' symbolic links.
+            - name: Stage the folder
+              run: |
+                  set -euo pipefail
+                  stage="stage/Autona-macos"
+                  rm -rf stage
+                  mkdir -p "$stage"
+                  ditto dist/Autona "$stage"
+                  git -c core.quotepath=off ls-files -z assets layout user_data \
+                      | tar --null -T - -cf - | tar -xf - -C "$stage"
+                  rm -f "$stage/assets/versions.json"
+                  mkdir -p "$stage/web"
+                  ditto web/build "$stage/web/build"
+                  cp LICENSE TERMS.md TRADEMARK.md THIRD-PARTY-NOTICES.md ATTRIBUTIONS.md "$stage/"
+                  ditto licenses "$stage/licenses"
+                  cp packaging/README-macOS.txt "$stage/README-macOS.txt"
+                  du -sh "$stage" "$stage/_internal"
+
+            # ditto, not zip: it keeps the symbolic links inside the Qt
+            # frameworks, which a plain zip would turn into copies or break.
+            - name: Zip
+              run: |
+                  cd stage
+                  ditto -c -k --keepParent Autona-macos "../$ZIP_NAME"
+                  ls -l "../$ZIP_NAME"
+
+            # The zip as the user gets it: unpacked into a throwaway folder,
+            # started with no arguments from another directory (it always
+            # runs headless, in its own folder: main.py) on the default
+            # settings. Serving, then /api/v1/health (its version read
+            # through _internal/) and the Web UI (web/build beside the
+            # executable) answer 200, the logs are in the unpacked folder,
+            # and SIGTERM ends it cleanly (exit 0, the state written).
+            - name: Smoke test
+              run: |
+                  set -euo pipefail
+                  smoke="$(mktemp -d)"
+                  elsewhere="$(mktemp -d)"
+                  ditto -x -k "$ZIP_NAME" "$smoke"
+                  app="$smoke/Autona-macos"
+                  console="$smoke/console.log"
+
+                  dump() {
+                      echo "::group::console"; cat "$console" || true; echo "::endgroup::"
+                      for f in "$app"/logs/*.log; do
+                          [ -f "$f" ] || continue
+                          echo "::group::$f"; cat "$f"; echo "::endgroup::"
+                      done
+                  }
+                  fail() {
+                      echo "::error::$1"
+                      dump
+                      kill -KILL "$pid" 2>/dev/null || true
+                      exit 1
+                  }
+
+                  cd "$elsewhere"
+                  "$app/Autona" > "$console" 2>&1 &
+                  pid=$!
+
+                  url=""
+                  for _ in $(seq 1 180); do
+                      kill -0 "$pid" 2>/dev/null || fail "Autona exited before serving"
+                      url=$(sed -nE 's#.*headless: serving (http://[^ ]+/).*#\1#p' "$console" | head -n 1)
+                      [ -n "$url" ] && break
+                      sleep 1
+                  done
+                  [ -n "$url" ] || fail "no 'headless: serving' line within 180 s"
+                  echo "Serving at $url"
+
+                  curl -fsS --max-time 10 "${url}api/v1/health" -o "$smoke/health.json" \
+                      || fail "GET /api/v1/health failed"
+                  python -c "import json, sys; d = json.load(open(sys.argv[1]))['data']; print(d); sys.exit(0 if d.get('status') == 'ok' and d.get('version') == sys.argv[2] else 1)" \
+                      "$smoke/health.json" "$AUTONA_VERSION" || fail "unexpected /api/v1/health"
+                  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${url}web" || true)
+                  [ "$code" = "200" ] || fail "GET /web answered $code"
+
+                  [ -f "$app/logs/autona.log" ] || fail "no logs/autona.log in the unpacked folder"
+                  [ -z "$(ls -A "$elsewhere")" ] || fail "files written to the launch directory"
+
+                  kill -TERM "$pid"
+                  for _ in $(seq 1 30); do
+                      kill -0 "$pid" 2>/dev/null || break
+                      sleep 1
+                  done
+                  kill -0 "$pid" 2>/dev/null && fail "still running 30 s after SIGTERM"
+                  set +e
+                  wait "$pid"
+                  status=$?
+                  set -e
+                  [ "$status" -eq 0 ] || fail "exit code $status after SIGTERM"
+                  grep -q "headless: stopped" "$console" || fail "no 'headless: stopped' line"
+                  [ -f "$app/user_data/state.json" ] || fail "user_data/state.json not written"
+                  dump
+
+            - name: Upload the zip
+              uses: actions/upload-artifact@v4
+              with:
+                  name: autona-macos-arm64-headless-v${{ env.AUTONA_VERSION }}
+                  path: ${{ env.ZIP_NAME }}
+                  if-no-files-found: error
+                  retention-days: 30

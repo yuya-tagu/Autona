@@ -113,7 +113,9 @@ def instance_tag(environ, frozen):
 
 def refuse_frozen_headless(message_box=None):
     """Tell whoever started ``Autona.exe --headless`` that the exe does not
-    run headless (main.py exits right after, before its gate).
+    run headless (main.py exits right after, before its gate). Windows
+    only: the frozen build elsewhere (the macOS headless build) always runs
+    headless (main.py).
 
     The exe has no console, so a message box says it (`message_box`: the
     MessageBoxW signature; Windows' by default). Nothing else: the
