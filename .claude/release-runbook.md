@@ -56,6 +56,8 @@ cd <プロジェクトルート>\web; npm run build
 ### 4. exe をビルド（3〜5 分）
 
 ```powershell
+# プラグイン掲載の写し（assets/plugins.json）を取得してから固める。無いと手順 7 の検証 8 で止まる
+cd <プロジェクトルート>; python scripts/fetch_plugins_listing.py
 cd <プロジェクトルート>; pyinstaller packaging/autona.spec --noconfirm
 # 最後に "Build complete!" と exit 0 を確認
 ```
