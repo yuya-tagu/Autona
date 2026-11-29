@@ -44,6 +44,8 @@
 ウィンドウを出さずに、state・大会データ・Web サーバーだけを動かす起動方法（ADR-005 S3c）。
 OBS のオーバーレイと `/web`（ブラウザ版）から操作する。**ソースから起動する `python main.py` 専用**で、
 `Autona.exe` はまだ対応していない（`Autona.exe --headless` はメッセージボックスを出して起動しない）。
+例外は macOS 向けの試験ビルド（`packaging/autona-macos-headless.spec`・`.github/workflows/build_macos_headless.yml`。配布・自動更新なし）で、
+凍結版でも Windows 以外では引数によらず常にヘッドレスで起動し、実行ファイルのあるフォルダを作業ディレクトリにする（`main.py`）。
 
 - 起動: プロジェクトのディレクトリで `python main.py --headless`。スプラッシュもウィンドウも出ない。
   ログはコンソール（INFO 以上）と `logs/autona.log` に出る。`headless: serving http://...` の行が出たら

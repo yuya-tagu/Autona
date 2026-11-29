@@ -45,7 +45,9 @@ if sys.platform == "win32":
 # (_UpdateInFlight) — duplicated here because reaching that module means
 # `from src import Autona`, which assembles the whole app, and that is
 # exactly what must not happen yet. Keep both in sync.
-if getattr(sys, "frozen", False):
+# Windows only: the helper and its lock are Autona.exe's (the macOS headless
+# build below has no updater).
+if getattr(sys, "frozen", False) and sys.platform == "win32":
     def _update_in_flight():
         base = (os.environ.get("TEMP") or os.environ.get("TMP")
                 or r"C:\Windows\Temp")
@@ -89,11 +91,25 @@ if getattr(sys, "frozen", False):
 _HEADLESS = "--headless" in sys.argv[1:]
 _FROZEN = bool(getattr(sys, "frozen", False))
 
+# The frozen build outside Windows is the macOS headless build
+# (packaging/autona-macos-headless.spec): it has no desktop to start (the
+# spec leaves the desktop's modules out, and src/AutonaHotkeys.py needs
+# Windows to import), so it always runs headless, --headless or not. It is
+# started from a terminal in any directory, while everything it reads and
+# writes (web/build, layout/, assets/, user_data/, out/, logs/) is relative
+# to the working directory (src/Helpers/AutonaDirHelper.py captures it on
+# import): move to the folder the executable was unpacked in first.
+if _FROZEN and sys.platform != "win32":
+    _HEADLESS = True
+    # realpath, not abspath: started through a symbolic link, the folder
+    # to move to is the link target's, where the unpacked files are.
+    os.chdir(os.path.dirname(os.path.realpath(sys.executable)))
+
 # Autona.exe does not run headless (no console to log to or to stop it
 # from; the spec and the updater are not set up for it): say so and leave
 # BEFORE the gate below -- holding the mutex, even briefly, would make the
 # app double-clicked next exit as a second launch, silently.
-if _HEADLESS and _FROZEN:
+if _HEADLESS and _FROZEN and sys.platform == "win32":
     from src.headless import refuse_frozen_headless
     refuse_frozen_headless()
     sys.exit(1)

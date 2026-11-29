@@ -14,7 +14,8 @@ network) stubbed out. Pinned:
 - what the run makes and imports (ADR-005 S3f-6): no GUI application
   object, no widget, and none of the src modules that define a QWidget
   subclass (found by AST) -- in place of "no QtGui / QtWidgets", which
-  qtpy rules out (importing it loads both);
+  qtpy rules out (importing it loads both) -- and nothing the macOS
+  headless build leaves out (packaging/autona-macos-headless.spec);
 - the games follow the desktop's startup: the scan, the provider's game
   re-applied after every scan (selector first), the last pick restored once
   -- loaded through the catalog, with the pick persisted and the web
@@ -34,7 +35,9 @@ shutdown stops the server, then the task executor, then writes, and
 removes the console handler last; main.py's
 launch checks -- AUTONA_INSTANCE_TAG (read from source only; letters,
 digits and hyphens) and Autona.exe refusing --headless before its
-single-instance gate (simulated: sys.frozen set, the message box answered).
+single-instance gate (simulated: sys.frozen set, the message box answered),
+while the frozen build elsewhere (the macOS headless build; simulated:
+sys.platform set too) always runs headless, in its own folder.
 
 The real process -- main.py --headless, its single-instance gate and its
 stop on Ctrl+Break -- is tests/test_headless_smoke.py.
@@ -318,6 +321,9 @@ result["qt"] = {
 }
 result["src_modules"] = sorted(
     name for name in sys.modules if name == "src" or name.startswith("src."))
+result["qt_modules"] = sorted(
+    name for name in sys.modules
+    if name.split(".")[0] in ("PySide6", "qdarktheme"))
 report(result)
 '''
 
@@ -401,6 +407,62 @@ def test_the_headless_shell_assembles_and_runs(tmp_path):
     widgetModules = _widget_modules()
     assert imported.isdisjoint(widgetModules), sorted(
         imported & widgetModules)
+    # The macOS headless build leaves the desktop's modules and the
+    # WebEngine out (packaging/autona-macos-headless.spec): a headless run
+    # that imports one would fail there only. The Qt modules autona.spec
+    # excludes too are qtpy's tries (tests/test_release_bundle.py).
+    macExcludes = _spec_excludes(MACOS_HEADLESS_SPEC)
+    assert {name for name in imported
+            if _excluded(name, macExcludes)} == set()
+    qtTried = set(_spec_excludes(WINDOWS_SPEC))
+    assert {name for name in result["qt_modules"]
+            if _excluded(name, set(macExcludes) - qtTried)} == set()
+
+
+WINDOWS_SPEC = PROJECT_ROOT / "packaging" / "autona.spec"
+MACOS_HEADLESS_SPEC = (PROJECT_ROOT / "packaging"
+                       / "autona-macos-headless.spec")
+
+
+def _spec_excludes(spec):
+    """The `excludes` of a PyInstaller spec's Analysis, by AST."""
+    tree = ast.parse(spec.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "excludes":
+            return [element.value for element in node.value.elts]
+    raise AssertionError(f"no excludes in {spec}")
+
+
+def _excluded(module, excludes):
+    """Whether PyInstaller leaves `module` out: it, or a package it is in,
+    is excluded."""
+    return any(module == name or module.startswith(name + ".")
+               for name in excludes)
+
+
+def test_the_macos_headless_spec_keeps_what_the_headless_shell_needs():
+    # Kept: what every headless run imports (main.py's IPC server is
+    # QtNetwork's; the assembly test above pins the rest), and the data
+    # AutonaResolve falls back to _MEIPASS for, as autona.spec collects it.
+    excludes = _spec_excludes(MACOS_HEADLESS_SPEC)
+    for module in ("PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",
+                   "PySide6.QtNetwork", "src.headless", "src.bootstrap",
+                   "src.AutonaWebServer", "src.core"):
+        assert not _excluded(module, excludes), module
+    # Everything autona.spec excludes stays out here too.
+    assert set(_spec_excludes(WINDOWS_SPEC)) <= set(excludes)
+    spec = MACOS_HEADLESS_SPEC.read_text(encoding="utf-8")
+    windows = WINDOWS_SPEC.read_text(encoding="utf-8")
+    for data in ("('../assets/versions.json', 'assets')",
+                 "('../src/i18n/*.json', 'src/i18n')",
+                 "('../src/TournamentDataProvider/*.txt', "
+                 "'src/TournamentDataProvider')",
+                 "('../docs/plugins/inputs/*', 'docs/plugins/inputs')",
+                 "[('../assets/plugins.json', 'assets')]"):
+        assert data in windows and data in spec, data
+    # A console executable, no Windows-only options.
+    assert "console=True" in spec
+    assert ".ico" not in spec and "win_" not in spec
 
 
 def _widget_modules():
@@ -802,3 +864,131 @@ def test_autona_exe_refuses_headless_before_the_gate(tmp_path):
     assert not (tmp_path / "logs").exists()
     assert not (tmp_path / "user_data").exists()
     assert not (tmp_path / "out").exists()
+
+
+_FROZEN_ELSEWHERE_SCRIPT = r'''
+import json
+import os
+import runpy
+import sys
+
+root, app_dir = sys.argv[1], sys.argv[2]
+args = json.loads(sys.argv[3])
+main = os.path.join(root, "main.py")
+sys.path.insert(0, root)
+
+# Everything main.py imports on the way to the headless shell, imported
+# under the real platform first (PySide6 finds its libraries by it).
+from PySide6.QtCore import QCoreApplication
+from PySide6 import QtNetwork
+from src import headless
+
+# No real local server: its name is the installed app's.
+class FakeLocalServer:
+    @staticmethod
+    def removeServer(name):
+        pass
+
+    def listen(self, name):
+        return False
+QtNetwork.QLocalServer = FakeLocalServer
+
+# main.py must move to the unpacked folder before any src module is
+# imported (AutonaDirHelper captures the working directory on import).
+HELPER = "src.Helpers.AutonaDirHelper"
+loaded_at_chdir = []
+real_chdir = os.chdir
+
+def spy_chdir(path):
+    loaded_at_chdir.append(HELPER in sys.modules)
+    real_chdir(path)
+os.chdir = spy_chdir
+
+def run(app):
+    from src.Helpers import AutonaDirHelper
+    sys.stdout.write("HEADLESS_RUN " + json.dumps({
+        "cwd": os.getcwd(),
+        "helper_dir": str(AutonaDirHelper.current_dir),
+        "helper_loaded_at_chdir": loaded_at_chdir,
+        "app_type": type(app).__name__,
+        "desktop_modules": sorted(
+            name for name in ("src.Autona", "src.autona_splash")
+            if name in sys.modules),
+    }) + "\n")
+    sys.stdout.flush()
+    return 0
+headless.run = run
+
+sys.frozen = True                                  # what PyInstaller sets
+sys.executable = os.path.join(app_dir, "Autona")   # the unpacked build's
+sys.platform = "darwin"
+sys.argv = [main, *args]
+runpy.run_path(main, run_name="__main__")
+'''
+
+
+@pytest.mark.parametrize("args", [[], ["--headless"]])
+def test_the_frozen_build_outside_windows_always_runs_headless(
+        tmp_path, args):
+    # The macOS headless build (packaging/autona-macos-headless.spec):
+    # started from a terminal in another directory, with or without
+    # --headless, it runs the headless shell in the folder it was unpacked
+    # in -- no refusal, no desktop.
+    app_dir = tmp_path / "Autona-macos"
+    app_dir.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env = dict(os.environ)
+    env.update({"PYTHONIOENCODING": "utf-8",
+                "PYTHONDONTWRITEBYTECODE": "1"})
+    env.pop("AUTONA_INSTANCE_TAG", None)
+
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _FROZEN_ELSEWHERE_SCRIPT,
+         str(PROJECT_ROOT), str(app_dir), json.dumps(args)],
+        cwd=str(elsewhere), env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    lines = [line for line in result.stdout.splitlines()
+             if line.startswith("HEADLESS_RUN ")]
+    assert len(lines) == 1, (result.stdout, result.stderr)
+    run = json.loads(lines[0][len("HEADLESS_RUN "):])
+    assert Path(run["cwd"]).resolve() == app_dir.resolve()
+    # What the data paths are built from is the unpacked folder, and it was
+    # captured after main.py moved there (no src import before the chdir).
+    assert Path(run["helper_dir"]).resolve() == app_dir.resolve()
+    assert run["helper_loaded_at_chdir"] == [False]
+    assert run["app_type"] == "QCoreApplication"
+    assert run["desktop_modules"] == []
+    assert "does not run headless" not in result.stdout + result.stderr
+
+
+def test_the_frozen_build_outside_windows_follows_a_symbolic_link(tmp_path):
+    # Started through a symbolic link, the folder to move to is the link
+    # target's (os.path.realpath), not the link's.
+    app_dir = tmp_path / "Autona-macos"
+    app_dir.mkdir()
+    link_dir = tmp_path / "links"
+    link_dir.mkdir()
+    try:
+        os.symlink(app_dir, link_dir / "Autona-macos")
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available")
+    env = dict(os.environ)
+    env.update({"PYTHONIOENCODING": "utf-8",
+                "PYTHONDONTWRITEBYTECODE": "1"})
+    env.pop("AUTONA_INSTANCE_TAG", None)
+
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _FROZEN_ELSEWHERE_SCRIPT,
+         str(PROJECT_ROOT), str(link_dir / "Autona-macos"), "[]"],
+        cwd=str(tmp_path), env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    lines = [line for line in result.stdout.splitlines()
+             if line.startswith("HEADLESS_RUN ")]
+    assert len(lines) == 1, (result.stdout, result.stderr)
+    run = json.loads(lines[0][len("HEADLESS_RUN "):])
+    assert Path(run["cwd"]).resolve() == app_dir.resolve()
