@@ -434,7 +434,7 @@ def Assemble(app, shell=None):
 
 
 def _InstallStopHandlers(shell):
-    """Ctrl+C, Ctrl+Break, the console's close button and SIGTERM -> stop.
+    """Ctrl+C, Ctrl+Break, the console's close button, SIGTERM and SIGHUP -> stop.
 
     Windows delivers the console events to a handler of their own thread
     (SetConsoleCtrlHandler); for a close, the process is ended as soon as
@@ -451,7 +451,8 @@ def _InstallStopHandlers(shell):
         logger.info(f"headless: signal {signum}, stopping")
         shell.RequestStop()
 
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+    # SIGHUP: closing the terminal on macOS (Windows has no SIGHUP).
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
         signum = getattr(signal, name, None)
         if signum is not None:
             try:

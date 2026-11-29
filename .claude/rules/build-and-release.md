@@ -11,6 +11,8 @@ paths:
 ## PyInstaller（onedir 形式）
 
 - spec ファイル: `packaging/autona.spec`
+  - 2 本目 `packaging/autona-macos-headless.spec` は macOS ヘッドレス試験版（`.github/workflows/build_macos_headless.yml`。成果物は artifact のみで
+    publish しない）。`autona.spec` の excludes を全部含むことをテストが pin している
 - **onedir ビルド**: `EXE(..., exclude_binaries=True)` + `COLLECT` で、`dist/Autona/`
   フォルダに小さなランチャ `Autona.exe`（約 20 MB）と `_internal/`（Python ランタイム
   + Qt/WebEngine バイナリ）を生成する

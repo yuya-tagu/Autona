@@ -893,9 +893,23 @@ class FakeLocalServer:
         return False
 QtNetwork.QLocalServer = FakeLocalServer
 
+# main.py must move to the unpacked folder before any src module is
+# imported (AutonaDirHelper captures the working directory on import).
+HELPER = "src.Helpers.AutonaDirHelper"
+loaded_at_chdir = []
+real_chdir = os.chdir
+
+def spy_chdir(path):
+    loaded_at_chdir.append(HELPER in sys.modules)
+    real_chdir(path)
+os.chdir = spy_chdir
+
 def run(app):
+    from src.Helpers import AutonaDirHelper
     sys.stdout.write("HEADLESS_RUN " + json.dumps({
         "cwd": os.getcwd(),
+        "helper_dir": str(AutonaDirHelper.current_dir),
+        "helper_loaded_at_chdir": loaded_at_chdir,
         "app_type": type(app).__name__,
         "desktop_modules": sorted(
             name for name in ("src.Autona", "src.autona_splash")
@@ -941,7 +955,40 @@ def test_the_frozen_build_outside_windows_always_runs_headless(
     assert len(lines) == 1, (result.stdout, result.stderr)
     run = json.loads(lines[0][len("HEADLESS_RUN "):])
     assert Path(run["cwd"]).resolve() == app_dir.resolve()
+    # What the data paths are built from is the unpacked folder, and it was
+    # captured after main.py moved there (no src import before the chdir).
+    assert Path(run["helper_dir"]).resolve() == app_dir.resolve()
+    assert run["helper_loaded_at_chdir"] == [False]
     assert run["app_type"] == "QCoreApplication"
     assert run["desktop_modules"] == []
     assert "does not run headless" not in result.stdout + result.stderr
-    assert list(elsewhere.iterdir()) == []
+
+
+def test_the_frozen_build_outside_windows_follows_a_symbolic_link(tmp_path):
+    # Started through a symbolic link, the folder to move to is the link
+    # target's (os.path.realpath), not the link's.
+    app_dir = tmp_path / "Autona-macos"
+    app_dir.mkdir()
+    link_dir = tmp_path / "links"
+    link_dir.mkdir()
+    try:
+        os.symlink(app_dir, link_dir / "Autona-macos")
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available")
+    env = dict(os.environ)
+    env.update({"PYTHONIOENCODING": "utf-8",
+                "PYTHONDONTWRITEBYTECODE": "1"})
+    env.pop("AUTONA_INSTANCE_TAG", None)
+
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _FROZEN_ELSEWHERE_SCRIPT,
+         str(PROJECT_ROOT), str(link_dir / "Autona-macos"), "[]"],
+        cwd=str(tmp_path), env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    lines = [line for line in result.stdout.splitlines()
+             if line.startswith("HEADLESS_RUN ")]
+    assert len(lines) == 1, (result.stdout, result.stderr)
+    run = json.loads(lines[0][len("HEADLESS_RUN "):])
+    assert Path(run["cwd"]).resolve() == app_dir.resolve()

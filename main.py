@@ -101,7 +101,9 @@ _FROZEN = bool(getattr(sys, "frozen", False))
 # import): move to the folder the executable was unpacked in first.
 if _FROZEN and sys.platform != "win32":
     _HEADLESS = True
-    os.chdir(os.path.dirname(os.path.abspath(sys.executable)))
+    # realpath, not abspath: started through a symbolic link, the folder
+    # to move to is the link target's, where the unpacked files are.
+    os.chdir(os.path.dirname(os.path.realpath(sys.executable)))
 
 # Autona.exe does not run headless (no console to log to or to stop it
 # from; the spec and the updater are not set up for it): say so and leave
