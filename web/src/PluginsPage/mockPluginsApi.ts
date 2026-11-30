@@ -271,7 +271,18 @@ export function createMockPluginsApi(
         reload: async () => undefined,
         uploadZip: async () => ({upload_id: "up-1", expires_in_sec: 600}),
         dropUpload: async () => undefined,
-        listing: async () => clone(options.listing ?? MOCK_LISTING),
+        listing: async () => {
+            const shown = clone(options.listing ?? MOCK_LISTING);
+            // The default listing follows what is installed (as the host's).
+            if (!options.listing) {
+                for (const row of shown.rows) {
+                    if (row.kind === "plugin") {
+                        row.installed = details.has(row.id);
+                    }
+                }
+            }
+            return shown;
+        },
         startListingInstall: async (listingId) => {
             if (!(options.listing ?? MOCK_LISTING).rows.some(
                 (r) => r.id === listingId && r.kind === "plugin")) {

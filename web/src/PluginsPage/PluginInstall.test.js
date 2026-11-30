@@ -192,6 +192,39 @@ describe("enable and remove", () => {
         expect(screen.queryByTestId("plugin-remove-dialog")).toBeNull();
     });
 
+    test("a blocked plugin's switch is off and cannot be used", async () => {
+        const api = createMockPluginsApi();
+        const detail = api.detail.bind(api);
+        api.detail = async (id) => ({...(await detail(id)), state: "blocked"});
+        const setEnabled = jest.spyOn(api, "setEnabled");
+        show(api);
+        fireEvent.click(await screen.findByTestId("plugin-row-taguyan.webhook"));
+        const input = (await screen.findByTestId("plugin-enable"))
+            .querySelector("input");
+        expect(input.checked).toBe(false);
+        expect(input.disabled).toBe(true);
+        fireEvent.click(input);
+        expect(setEnabled).not.toHaveBeenCalled();
+    });
+
+    test("removing a plugin turns its Find row back to install", async () => {
+        const api = createMockPluginsApi();
+        const listing = jest.spyOn(api, "listing");
+        show(api);
+        const button = await screen.findByTestId(
+            "plugin-browse-install-taguyan.webhook");
+        expect(button.disabled).toBe(true);
+        fireEvent.click(await screen.findByTestId("plugin-row-taguyan.webhook"));
+        fireEvent.click(await screen.findByTestId("plugin-remove"));
+        await screen.findByTestId("plugin-remove-sizes");
+        fireEvent.click(screen.getByTestId("plugin-remove-confirm"));
+        await waitFor(() => expect(
+            screen.getByTestId("plugin-browse-install-taguyan.webhook")
+                .disabled).toBe(false), WAIT);
+        // No fetch: only the opening read asked for a refresh.
+        expect(listing.mock.calls.filter(([r]) => r === true)).toHaveLength(1);
+    });
+
     test("a failed reread keeps the plugin and its removal shown", async () => {
         const api = createMockPluginsApi();
         const detail = api.detail.bind(api);
