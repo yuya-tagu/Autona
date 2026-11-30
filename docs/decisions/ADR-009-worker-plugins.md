@@ -4,7 +4,7 @@
 
 Accepted（2026-11-26 オーナー承認。末尾の論点 1〜3 はすべて推奨案 A を採用）
 
-実装（2026-11-28）: P1〜P3・P5a・P5b・P6・P7 を配線済み（#399〜#408）。公式プラグイン `taguyan.webhook`（yuya-tagu/autona-webhook）を掲載。P4（SDK・雛形・文書の公開）は未着手。
+実装（2026-11-28）: P1〜P3・P5a・P5b・P6・P7 を配線済み（#399〜#408）。公式プラグイン `taguyan.webhook`（yuya-tagu/autona-webhook）を掲載。P4: SDK は `sdk/autona_plugin.py`、文書は `docs/plugins/`、雛形は yuya-tagu/autona-plugin-template-python・-go（2026-11-30 公開）。
 
 ADR-007 のうち「第三者の実行ファイルを Autona が起動する汎用のワーカー登録は作らない」の部分だけを置き換える（ADR-007 のほかの決定は変えない）。
 
@@ -325,7 +325,7 @@ URL は `https://` だけ・userinfo なし・2,048 字までを確かめる。�
 {"type": "describe", "protocol": [1], "id": "example.webhook-post", "version": "1.0.0"}
 ```
 
-- stdout に 1 行、exit 0。制限時間 60 秒（未署名の onedir はウイルス対策の走査で初回が遅い）。重いライブラリを import しない
+- stdin は閉じている（NUL）。stdout に答えの 1 行（最初の `type: describe` の JSON オブジェクトの行を答えとし、ほかの行は無視する）、exit 0。制限時間 60 秒（未署名の onedir はウイルス対策の走査で初回が遅い）。重いライブラリを import しない
 - 呼ぶのは導入・更新・開発中の「読み直す」の時だけ。同意の後に呼ぶ（同意前の exe は 1 度も起動しない）
 - `id` `version` がマニフェストと違う・共通の `protocol` が無い → 使えない扱いにして理由を出す
 - SDK は `plugin.json`（`AUTONA_PLUGIN_DIR` の下）から組むので、作者が版と id を手で揃える必要は無い
@@ -368,7 +368,7 @@ URL は `https://` だけ・userinfo なし・2,048 字までを確かめる。�
 - `inputs` のファイル名は `<項目の key>.<拡張子>`（画像は元の拡張子。`.jpeg` は `.jpg` にそろえる）
 - `locale` は `ja` か `en`（Autona の表示の言語）
 - `params` はジョブの値の項目の**全部のキー**（手動・アクションは押した時のフォームの値、フックは保存した値。未入力の任意項目は `default`、無ければ `null`）。値の項目が無いジョブは `{}`。`settings` は `secret` 以外の設定の全部のキー（同じ規則）
-- `inputs` は入力源の項目の `key` ごとに `{kind, format, path}`（画像は `sha256` も。同じ画像の再送を作者が見分けられる）。入力源が無いジョブでも `{}` で必ずある。中身は付録 B.5
+- `inputs` は入力源の項目の `key` ごとに `{kind, format, path}`（画像は `sha256` も。同じ画像の再送を作者が見分けられる）。入力源が無いジョブでも `{}` で必ずある（埋まらなかった任意の入力源は `null`）。中身は付録 B.5
 - パスは全部絶対。`out_dir` はホストが作ってから起動する。`data_dir` はプラグインが自由に使う小さな状態の置き場（OAuth の更新トークンなど。**Autona は暗号化しない**）。大きな一時物は `out_dir` へ。重い枠と軽い枠で同じプラグインの 2 ジョブが同時に走りうるので、`data_dir` の取り合いは作者が避ける
 - `secret` はここに書かない（A.7）
 
@@ -527,13 +527,13 @@ URL は `https://` だけ・userinfo なし・2,048 字までを確かめる。�
 | `id` | ○ | `<作者>.<名前>`。`^[a-z0-9][a-z0-9-]{0,18}\.[a-z0-9][a-z0-9-]{0,19}$`（40 字まで）。フォルダ名と一致。公開後は変えない。作者部分は自由な名前で、本人性は掲載の `repo_id` で見る。`taguyan.` は予約（D7） |
 | `version` | ○ | `X.Y.Z` |
 | `name` / `description` | ○ / 任意 | 文言。80 字 / 500 字まで |
-| `author` | ○ | 文字列。一覧・同意・掲載に出す |
+| `author` | ○ | 文字列（表示では 80 字に切る）。一覧・同意・掲載に出す |
 | `homepage` / `funding` | 任意 | `https://` だけ。`openPluginLink` で既定のブラウザに開く |
 | `icon` | 任意 | フォルダの中の png（256 KiB まで）。THIS_PC のアイコンのルートで配る |
 | `license` | ○ | SPDX の識別子か `"see LICENSE"` |
-| `min_autona` | ○ | `X.Y.Z`。下限だけ。決め方: `docs/plugins/` の「機能と最初に入った版」の表（手動とフォーム = P2 の版、アクションと `secret` = P3 の版、フック = P7 の版…）で、使う機能のうちいちばん新しい物の版を書く。迷ったら自分が試した Autona の版。例の `2.6.0` は仮の値 |
+| `min_autona` | ○ | `X.Y.Z`。下限だけ。決め方: テストした Autona の版を書く。例の `2.6.0` は仮の値 |
 | `protocol` | ○ | 整数の配列（今は `[1]`） |
-| `platforms` | ○ | 今は `["windows-x64"]` だけ |
+| `platforms` | ○ | `windows-x64` を含むこと（ほかの名前を併記してよい） |
 | `entry` | ○ | argv。先頭はフォルダの中の exe の相対パス。`@` で始まる先頭は予約（使えない扱い） |
 | `update` | 任意 | `{"github": "owner/repo"}`。手動の zip で入れた時に、その zip が本物のリリースと同じかを照らす先（付録 C.3）。配布元の証明にはならない |
 | `permissions` | ○ | 申告（強制しない）。下の表 |
@@ -710,7 +710,7 @@ example.webhook-post-1.0.0-windows-x64.zip
 
 ### C.2 掲載の申請
 
-1. 雛形の CI でリリースを作り、手元で `python autona_plugin.py check <展開したフォルダ>` を通す（P4 より前は、付録 A・B に沿って手で確かめる。掲載の受け付けは P5b から）
+1. 雛形の CI でリリースを作り、手元で `python autona_plugin.py check <展開したフォルダ>` を通す（手順は [docs/plugins/README.md](../plugins/README.md)）
 2. リポジトリの数値 id を調べる（`gh api repos/<owner>/<repo> --jq .id`）
 3. `yuya-tagu/Autona-releases` に PR を出し、`plugins.json` の `listed` に 1 行足す。PR テンプレートのチェックリスト（4 の条件と、LICENSE・同梱物のライセンス表示・申告を書いたか）に答える
 
