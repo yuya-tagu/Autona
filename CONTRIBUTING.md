@@ -66,6 +66,10 @@ pre-commit install                        # 以後、コミット時に ruff che
 
 OBS 用オーバーレイ（layout）は自作・共有できます。作り方は [layout/README.md](layout/README.md) を参照してください。投稿は Issue テンプレート「layout 投稿」から行えます。
 
+### プラグインを作る
+
+Autona にジョブ（重い処理や Webhook 連携など）を足すプラグインを作れます。始め方・開発中のフォルダでの試し方・配り方・掲載の申請は [docs/plugins/README.md](docs/plugins/README.md) を参照してください。
+
 ### AI エージェントを使った貢献
 
 Claude Code などの AI エージェントを使った貢献も歓迎します。その場合も [CLAUDE.md](CLAUDE.md) のルール（`.claude/rules/` を含む）に従い、生成物は提出者が内容を理解し、動作を確認したうえで提出してください。
@@ -135,6 +139,10 @@ These are mostly written in Japanese; feel free to ask on Discord or in an Issue
 ### Creating and submitting layouts
 
 You can build and share your own OBS overlays (layouts). See [layout/README.md](layout/README.md), then submit via the "Layout submission" issue template.
+
+### Building plugins
+
+You can write plugins that add jobs to Autona (heavy processing, webhook integrations and the like). See [docs/plugins/README.md](docs/plugins/README.md) for getting started, trying a plugin from a dev folder, distribution and listing; the specs are in English ([protocol.md](docs/plugins/protocol.md), [manifest.md](docs/plugins/manifest.md)).
 
 ### Contributing with AI agents
 

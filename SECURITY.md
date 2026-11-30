@@ -17,6 +17,12 @@
 
 対象外: 利用者の端末側の設定ミス、外部サービス（start.gg 等）側の脆弱性、同梱する第三者ソフトウェア本体の脆弱性（該当プロジェクトへ報告してください）。
 
+### プラグイン
+
+- 第三者のプラグイン自体の脆弱性は、そのプラグインの作者（リポジトリ）へ報告してください
+- 悪意のある・危険なプラグインは、上の方法で Autona へ報告してください。確認のうえ、遮断リスト（[Autona-releases](https://github.com/yuya-tagu/Autona-releases) の `plugins.json` の `blocked`）に載せて起動を止めます
+- Autona 本体のプラグイン機構（導入・同意・遮断・フックなど）の脆弱性は、通常の報告先へ。なお、プラグインは利用者と同じ権限で動く別のプログラムで、Autona は隔離しません（[docs/plugins/README.md](docs/plugins/README.md)）
+
 ### サポートするバージョン
 
 **最新リリースのみ**サポートします。古いバージョンへの修正の取り込みは行いません。最新版は [Autona-releases](https://github.com/yuya-tagu/Autona-releases) で入手できます。
@@ -37,6 +43,12 @@ This is a personal project, so response times cannot be guaranteed, but we will 
 - The updater (update check, download, and apply)
 
 Out of scope: misconfiguration on the user's own machine, vulnerabilities in external services (start.gg, etc.), and vulnerabilities in bundled third-party software itself (please report those upstream).
+
+### Plugins
+
+- A vulnerability in a third-party plugin itself: report it to that plugin's author (its repository).
+- A malicious or dangerous plugin: report it to Autona the way described above. After checking, we add it to the blocklist (`blocked` in `plugins.json` of [Autona-releases](https://github.com/yuya-tagu/Autona-releases)), and Autona stops starting it.
+- A vulnerability in Autona's own plugin mechanism (install, consent, blocking, hooks and the like): report it the usual way. Plugins are separate programs that run with the user's rights; Autona does not sandbox them (see [docs/plugins/README.md](docs/plugins/README.md)).
 
 ### Supported versions
 
