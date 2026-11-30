@@ -3,7 +3,7 @@ import {Alert, Box, Button, Chip, Stack, Typography} from "@mui/material";
 import i18n from "../i18n/config";
 import {CardFrame, Note} from "../GuidePages/parts";
 import {PluginsApi} from "./pluginsApi";
-import {Listing, ListingRow} from "./pluginTypes";
+import {Listing, ListingRow, PluginListItem} from "./pluginTypes";
 import {pluginText, startedText, versionLabel} from "./pluginText";
 import {InstallFlow} from "./InstallSection";
 
@@ -12,10 +12,13 @@ import {InstallFlow} from "./InstallSection";
 // flow as a zip; templates and tools are a link only. The page never holds a
 // URL: the GitHub link is asked for by the row's id.
 
-export default function PluginBrowse({api, language, flow, onError}: {
+export default function PluginBrowse({api, language, flow, list, onError}: {
     api: PluginsApi;
     language: string;
     flow: InstallFlow;
+    // The page's installed list: when it changes (removed, enabled, ...) the
+    // installed marks are read again.
+    list: PluginListItem[] | null;
     onError: (text: string) => void;
 }) {
     const [listing, setListing] = React.useState<Listing | null>(null);
@@ -54,6 +57,23 @@ export default function PluginBrowse({api, language, flow, onError}: {
         }
         wasBusy.current = flow.busy;
     }, [flow.busy, load]);
+
+    // The installed marks follow the list's later changes. The host answers
+    // them from the registry: no fetch (refresh=false), so the 60 s floor is
+    // not touched.
+    const lastList = React.useRef(list);
+    React.useEffect(() => {
+        const before = lastList.current;
+        lastList.current = list;
+        if (before === null || before === list) {
+            return;
+        }
+        api.listing(false).then((next) => {
+            if (live.current) {
+                setListing(next);
+            }
+        }, () => {});
+    }, [api, list]);
 
     const openRepo = (row: ListingRow) => {
         api.openListingLink(row.id).catch((error) => onError(

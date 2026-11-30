@@ -55,9 +55,15 @@ export default function PluginManage({api, plugin, onChanged, onRemoved,
         mounted.current = false;
     }, []);
 
-    const enabled = plugin.state !== "disabled";
+    // A blocked plugin neither runs nor starts: the switch is off and locked
+    // (the reason shows in the detail).
+    const blocked = plugin.state === "blocked";
+    const enabled = plugin.state !== "disabled" && !blocked;
 
     const toggle = async () => {
+        if (blocked) {
+            return;
+        }
         setSwitching(true);
         try {
             await api.setEnabled(id, !enabled);
@@ -160,7 +166,7 @@ export default function PluginManage({api, plugin, onChanged, onRemoved,
         <>
             <FormControlLabel
                 label={i18n.t("plugins_enable_toggle")}
-                control={<Switch checked={enabled} disabled={switching}
+                control={<Switch checked={enabled} disabled={switching || blocked}
                                  data-testid="plugin-enable"
                                  inputProps={{"aria-label":
                                      i18n.t("plugins_enable_toggle")}}

@@ -254,6 +254,7 @@ function PluginsContent({api}: {api: PluginsApi}) {
             </CardFrame>
             {shell ? (
                 <PluginBrowse api={api} language={language} flow={flow}
+                              list={list}
                               onError={onError}/>
             ) : null}
             {shell ? flow.dialog : null}
