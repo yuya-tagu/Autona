@@ -23,6 +23,12 @@ Pinned here, with Hivee's HTTP stood in for:
 - the stream follow's lookups, the stream queue, the station row;
 - the set ids: a Hivee match's uuid through the web's set lookups;
 - the Top 8 cards onto Top8Model's fixed topology;
+- the bracket view: kept a while, the programs as phases and their pools
+  as groups, their sets for the set selection, a chosen match as a set,
+  the match list in start.gg's phase group shape, a player's last sets,
+  a queued match's ids and seeds from the last read, the entrants into the
+  player DB (never their participant id), a failed read empty or raising
+  when strict, and a Hivee player's id kept from start.gg's statistics;
 - what the overlay does not carry answering empty.
 """
 import copy
@@ -139,6 +145,81 @@ def _scoreboard(current=CURRENT, queue=(QUEUED,)):
                       for i, m in enumerate(queue)]}
 
 
+P_MAIN = "aaaaaaaa-0000-4000-8000-000000000001"
+P_SIDE = "aaaaaaaa-0000-4000-8000-000000000002"
+
+
+def _bseat(pid, name, seed=None, score=None, characters=()):
+    """A bracket match's seat as Hivee's view=bracket hands it out."""
+    return {"participantId": pid, "name": name, "score": score,
+            "seed": seed, "characters": list(characters)}
+
+
+# A participant whose name Hivee does not publish.
+HIDDEN = {"participantId": None, "name": None, "score": None, "seed": None,
+          "characters": []}
+
+
+def _bmatch(matchId, a, b, *, program=P_MAIN, programName="本戦", round=1,
+            number=1, bracket="winners", pool=None, label="", state="pending",
+            winner=None, dq=(False, False), station=None):
+    return {"matchId": matchId, "programId": program,
+            "programName": programName, "round": round,
+            "matchNumber": number, "bracket": bracket, "pool": 1,
+            "poolNumber": pool, "roundLabel": label, "stationName": station,
+            "state": state, "winner": winner, "dq": list(dq),
+            "playerA": a, "playerB": b}
+
+
+def _bracket():
+    """A 4-player double elimination (本戦) half played, and a side
+    program in two round robin pools (サブ), as view=bracket answers: the
+    programs, then every match, the event page's order."""
+    alice = ("p-a", "Alice", 1)
+    bob = ("p-b", "Bob", 2)
+    cee = ("p-c", "Cee", 3)
+    dan = ("p-d", "Dan", 4)
+
+    def s(player, score=None, characters=()):
+        return _bseat(*player, score=score, characters=characters)
+
+    done = {"state": "completed"}
+    return {
+        "event": {"id": EVENT, "title": "Autona Cup", "logoUrl": None},
+        "streamUrl": None, "colors": {"theme": None, "accent": None},
+        "programs": [
+            {"id": P_MAIN, "title": "本戦", "format": "double_elim",
+             "startedAt": "2026-12-01T10:00:00Z"},
+            {"id": P_SIDE, "title": "サブ", "format": "round_robin",
+             "startedAt": "2026-12-01T13:00:00Z"},
+            {"id": "aaaaaaaa-0000-4000-8000-000000000003", "title": "後日",
+             "format": "single_elim", "startedAt": None},
+        ],
+        "matches": [
+            _bmatch("m1", s(alice, 2, ["mario"]), s(dan, 0, ["fox"]),
+                    label="Winners Semi Final", winner=0, **done),
+            _bmatch("m2", s(bob, 1), s(cee, 2), number=2,
+                    label="Winners Semi Final", winner=1, **done),
+            _bmatch("m3", s(alice, 2, ["mario", "fox"]), s(cee, 1), round=2,
+                    label="Winners Final", winner=0, **done),
+            _bmatch("m4", s(dan, 0), s(bob, 2), bracket="losers",
+                    label="Losers Round 1", winner=1, **done),
+            _bmatch("m5", s(cee, 1, ["kazuya"]), s(bob, 1), round=2,
+                    bracket="losers", label="Losers Final",
+                    state="in_progress", station="台 1"),
+            _bmatch("m6", s(alice), None, bracket="grand_final",
+                    label="Grand Final"),
+            _bmatch("s1", _bseat("p-e", "Eve"), HIDDEN, program=P_SIDE,
+                    programName="サブ", bracket="main", pool=1,
+                    label="総当たり（リーグ戦）", state="completed", winner=0,
+                    dq=(False, True)),
+            _bmatch("s2", _bseat("p-a", "Alice", 5), _bseat("p-f", "Fay"),
+                    program=P_SIDE, programName="サブ", bracket="main",
+                    pool=2, label="総当たり（リーグ戦）"),
+        ],
+    }
+
+
 @pytest.fixture(autouse=True)
 def _noRoundNames(monkeypatch):
     """No round / phase names loaded, whichever test ran before: the labels
@@ -161,7 +242,7 @@ def _freshMemory(monkeypatch):
 
 @pytest.fixture
 def http(monkeypatch):
-    fake = _Hivee({"scoreboard": _scoreboard()})
+    fake = _Hivee({"scoreboard": _scoreboard(), "bracket": _bracket()})
     monkeypatch.setattr(hivee.requests, "get", fake.get)
     # A transient failure's retry does not wait in the tests.
     monkeypatch.setattr(HiveeDataProvider, "RETRY_WAIT_SECS", 0)
@@ -954,17 +1035,520 @@ def test_the_lists_show_the_tournament_url_masked(autonaApp, monkeypatch):
     assert TOKEN not in repr((analysis, sets))
 
 
-# ── the last sets ────────────────────────────────────────────────────────
+# ── the bracket ──────────────────────────────────────────────────────────
 
-def test_the_last_sets_answer_none_without_a_request(provider, http):
-    """Asked of any provider (StatsService._RefreshLastSets): none here,
-    so the board's are emptied, and Hivee is not asked."""
+def _views(http):
+    return [call["params"]["view"] for call in http.calls]
+
+
+def test_the_bracket_is_read_with_its_view_and_kept_a_while(provider, http,
+                                                            monkeypatch):
+    """view=bracket, the whole event (no program even when the URL names
+    one), kept BRACKET_CACHE_SECS -- the scoreboard's own keeping is not
+    changed by it."""
+    provider.target = HiveeUrl.Parse(
+        f"{ORIGIN}/overlay/{EVENT}/top8?token={TOKEN}&program={PROGRAM}")
+    provider.GetTournamentPhases()
+    provider.GetMatches()
+    provider.GetAnalysisPhaseGroup(f"{P_MAIN}#")
+    assert _views(http) == ["bracket"]
+    assert http.calls[0]["params"] == {"token": TOKEN, "view": "bracket"}
+    provider.GetMatch("m-current")
+    provider.GetMatch("m-current")
+    assert _views(http) == ["bracket", "scoreboard", "scoreboard"]
+
+    monkeypatch.setattr(HiveeDataProvider, "BRACKET_CACHE_SECS", 0)
+    provider.GetTournamentPhases()
+    assert _views(http)[-1] == "bracket"
+
+
+def test_the_programs_are_phases_and_their_pools_groups(provider):
+    assert provider.GetTournamentPhases(strict=True) == [
+        {"id": P_MAIN, "name": "本戦", "groups": [
+            {"id": f"{P_MAIN}#", "name": "",
+             "bracketType": "DOUBLE_ELIMINATION"}]},
+        {"id": P_SIDE, "name": "サブ", "groups": [
+            {"id": f"{P_SIDE}#1", "name": "Pool 1",
+             "bracketType": "ROUND_ROBIN"},
+            {"id": f"{P_SIDE}#2", "name": "Pool 2",
+             "bracketType": "ROUND_ROBIN"}]},
+        # A program with no match yet: no group, so no sets.
+        {"id": "aaaaaaaa-0000-4000-8000-000000000003", "name": "後日",
+         "groups": []},
+    ]
+
+
+def test_matches_of_no_program_are_a_phase_of_their_own(provider, http):
+    payload = _bracket()
+    payload["matches"].append(_bmatch(
+        "x1", _bseat("p-e", "Eve"), _bseat("p-f", "Fay"), program=None,
+        programName="", bracket="main", label="R1"))
+    http.answers["bracket"] = payload
+    phases = provider.GetTournamentPhases()
+    assert phases[-1] == {"id": "none", "name": "", "groups": [
+        {"id": "none#", "name": "", "bracketType": "SINGLE_ELIMINATION"}]}
+    assert [s["id"] for s in provider.GetMatches(
+        phaseGroupIds=["none#"])] == ["x1"]
+
+
+def test_the_match_list_s_wiring_follows_the_group_s_bracket_type(
+        provider, http):
+    """The group's bracket type is the phases' one (its first match that
+    tells), not its first match's alone."""
+    payload = _bracket()
+    payload["matches"][0]["roundLabel"] = ""        # m1 tells nothing
+    http.answers["bracket"] = payload
+    assert provider.GetTournamentPhases()[0]["groups"][0][
+        "bracketType"] == "DOUBLE_ELIMINATION"
+    m3, = provider.GetAnalysisPhaseGroup(f"{P_MAIN}#")["sets"]["2"]
+    assert [(s["prereqType"], s["prereqId"]) for s in m3["slots"]] == [
+        ("set", "m1"), ("set", "m2")]
+
+
+def _strictReads(provider):
+    return (provider.GetTournamentPhases, provider.GetMatches,
+            lambda strict: provider.GetAnalysisPhaseGroup(
+                f"{P_MAIN}#", strict=strict))
+
+
+@pytest.mark.parametrize("bracket, scoreboard", [
+    (503, None),                        # a 5xx (asked again once)
+    (None, None),                       # no connection
+    (404, 404),                         # Hivee itself answers 404
+])
+def test_a_bracket_that_cannot_be_read(provider, http, monkeypatch, logs,
+                                       bracket, scoreboard):
+    """A failed read: empty answers, or LookupError when strict -- the set
+    selection and the match list tell it from an event with nothing."""
+    import requests
+    monkeypatch.setattr(HiveeDataProvider, "BRACKET_CACHE_SECS", 0)
+    http.answers["bracket"] = requests.ConnectionError("x") \
+        if bracket is None else bracket
+    if scoreboard is not None:
+        http.answers["scoreboard"] = scoreboard
+    assert provider.GetTournamentPhases() == []
+    assert provider.GetMatches() == []
+    assert provider.GetAnalysisPhaseGroup(f"{P_MAIN}#") == {
+        "entrants": [], "sets": {}, "progressionsOut": []}
+    for read in _strictReads(provider):
+        with pytest.raises(LookupError):
+            read(strict=True)
+    assert not provider._noBracket
+    assert TOKEN not in "".join(logs)
+
+
+@pytest.mark.parametrize("bracket", [404, 400, "scoreboard"])
+def test_a_hivee_without_the_bracket_view_lists_nothing(provider, http,
+                                                        monkeypatch, logs,
+                                                        bracket):
+    """A Hivee from before view=bracket (an unknown view's status, or the
+    scoreboard's payload, while the scoreboard reads): nothing to list, as
+    before the view -- empty and done, never a failure, strict or not --
+    told once, and the bracket is not asked for again by this provider."""
+    monkeypatch.setattr(HiveeDataProvider, "BRACKET_CACHE_SECS", 0)
+    http.answers["bracket"] = _scoreboard() if bracket == "scoreboard" \
+        else bracket
+    for strict in (False, True):
+        assert provider.GetTournamentPhases(strict=strict) == []
+        assert provider.GetMatches(strict=strict, getFinished=True) == []
+        assert provider.GetAnalysisPhaseGroup(
+            f"{P_MAIN}#", strict=strict) == {
+            "entrants": [], "sets": {}, "progressionsOut": []}
     answered = []
-    provider.GetLastSets(playerID=5, playerNumber="1",
-                         callback=SimpleNamespace(emit=answered.append),
-                         progress_callback=None, cancel_event=None)
+    provider.GetLastSets(playerID="hivee:p-a", playerNumber="1",
+                         callback=SimpleNamespace(emit=answered.append))
     assert answered == [{"playerNumber": "1", "last_sets": []}]
+    assert provider.GetMatch("m-gone") == {}
+    assert _views(http).count("bracket") == 1
+    assert sum("no bracket view" in m for m in logs) == 1
+    # A provider built again (a reload) asks again.
+    again = HiveeDataProvider(API_URL, None)
+    again.GetTournamentPhases()
+    assert _views(http).count("bracket") == 2
+
+
+def test_the_set_selection_is_done_and_empty_on_a_hivee_without_it(
+        provider, http, monkeypatch):
+    """SetSelectionService over a Hivee with no bracket view: the phases
+    and the sets end done with no rows (not fetch_failed)."""
+    from src.core import SetSelectionService as selection
+
+    http.answers["bracket"] = 404
+    phases = selection._FetchPhases(SimpleNamespace(
+        cancel=threading.Event()), provider)
+    assert phases == ([], 0)
+    service = SimpleNamespace(_Progress=lambda *a: None)
+    fetch = SimpleNamespace(cancel=threading.Event())
+    assert selection._FetchSets(service, fetch, provider, None, True) == (
+        [], 0)
+
+
+def test_a_failing_bracket_is_not_asked_for_on_every_follow_tick(
+        provider, http, monkeypatch):
+    """A board following a match no read has (GetMatch every tick) with
+    Hivee's bracket failing: asked once per BRACKET_CACHE_SECS, warned
+    about once until it answers again."""
+    warnings = []
+    sink = logger.add(
+        lambda m: warnings.append(m.record["message"]), level="WARNING",
+        filter=lambda r: "(bracket)" in r["message"])
+    try:
+        http.answers["bracket"] = 500
+        for _ in range(5):
+            assert provider.GetMatch("m-gone") == {}
+        # One read: the 5xx and its one retry.
+        assert _views(http).count("bracket") == 2
+        monkeypatch.setattr(HiveeDataProvider, "BRACKET_CACHE_SECS", 0)
+        for _ in range(3):
+            provider.GetMatch("m-gone")
+        assert _views(http).count("bracket") == 8
+        assert warnings == ["Hivee: the overlay (bracket) answered 500"]
+        # Answering again ends the quiet: the next failure is warned of.
+        http.answers["bracket"] = _bracket()
+        provider.GetMatch("m-gone")
+        http.answers["bracket"] = 500
+        provider.GetMatch("m-gone")
+        assert len(warnings) == 2
+    finally:
+        logger.remove(sink)
+    assert not provider._noBracket
+
+
+def test_the_sets_of_a_group_unfinished_unless_asked(provider):
+    """The set selection's list (SetSelectionService): a group's matches,
+    the decided ones only with getFinished, in their progress; an unknown
+    group has none, no group asked is every one; a match with neither
+    seat filled is not listed."""
+    from src.core.SetSelectionService import SetRow
+
+    main = [f"{P_MAIN}#"]
+    assert [s["id"] for s in provider.GetMatches(phaseGroupIds=main)] == [
+        "m5", "m6"]
+    assert [s["id"] for s in provider.GetMatches(
+        getFinished=True, phaseGroupIds=main, strict=True)] == [
+        "m1", "m2", "m3", "m4", "m5", "m6"]
+    assert provider.GetMatches(phaseGroupIds=["nope#"]) == []
+    assert provider.GetMatches(phaseGroupIds=[]) == []
+    assert [s["id"] for s in provider.GetMatches()] == ["m5", "m6", "s2"]
+    assert [s["id"] for s in provider.GetMatches(getFinished=True)] == [
+        "m1", "m2", "m3", "m4", "m5", "m6", "s1", "s2"]
+
+    m5, m6 = provider.GetMatches(phaseGroupIds=main)
+    assert SetRow(m5) == {
+        "id": "m5", "stream": "", "station": "台 1", "phase": "本戦",
+        "pool": "", "round": "Losers Final",
+        "p1": {"name": "Cee", "members": ["Cee"]},
+        "p2": {"name": "Bob", "members": ["Bob"]}}
+    assert (m5["p1_seed"], m5["p2_seed"]) == (3, 2)
+    assert (m5["team1score"], m5["team2score"]) == (1, 1)
+    assert m5["entrants"][0][0]["id"] == "hivee:p-c"
+    assert m5["bracket_type"] == "DOUBLE_ELIMINATION"
+    # An empty seat: no name, no id.
+    assert SetRow(m6)["p2"] == {"name": "", "members": [""]}
+    assert "id" not in m6["entrants"][1][0]
+    hidden = provider.GetMatches(getFinished=True,
+                                 phaseGroupIds=[f"{P_SIDE}#1"])[0]
+    assert (hidden["p2_name"], hidden["p2_seed"]) == ("", None)
+    assert "id" not in hidden["entrants"][1][0]
+    assert hidden["tournament_pool"] == "Pool 1" and hidden["isPools"]
+
+
+def test_a_bracket_match_chosen_in_the_selection_loads_as_a_set(
+        provider, http):
+    """GetMatch of a match never queued (the set selection's choice):
+    the bracket's, with each player's id and seed."""
+    data = provider.GetMatch("m5")
+    assert (data["id"], data["p1_name"], data["p2_name"]) == (
+        "m5", "Cee", "Bob")
+    assert (data["p1_seed"], data["p2_seed"]) == (3, 2)
+    cee, bob = data["entrants"][0][0], data["entrants"][1][0]
+    assert (cee["id"], bob["id"]) == ("hivee:p-c", "hivee:p-b")
+    assert cee["mains"] == {"ssbu": [["Kazuya", 0]]}
+    assert data["round_name"] == "Losers Final"
+    assert provider.GetMatch("m-unknown") == {}
+    # The scoreboard first, then the bracket.
+    assert _views(http) == ["scoreboard", "bracket", "scoreboard"]
+
+
+def test_a_queued_match_gets_ids_and_seeds_from_the_last_bracket_read(
+        provider, http):
+    """A scoreboard match's players: their id, and the seed the queue does
+    not give, from the last bracket read -- with no request of its own --
+    filled in once a bracket has been read."""
+    queued = _match("m5", _player("Cee", 1, characters=["kazuya"]),
+                    _player("Bob", 1), label="Losers Final",
+                    bracket="losers", program="本戦")
+    http.answers["scoreboard"] = _scoreboard(current=None, queue=(queued,))
+    first = provider.GetMatch("m5")
+    assert "id" not in first["entrants"][0][0]
+    assert (first["p1_seed"], first["p2_seed"]) == (None, None)
+    assert "bracket" not in _views(http)
+
+    provider.GetTournamentPhases()           # a bracket read
+    data = provider.GetMatch("m5")
+    cee, bob = data["entrants"][0][0], data["entrants"][1][0]
+    assert (cee["id"], bob["id"]) == ("hivee:p-c", "hivee:p-b")
+    assert (data["p1_seed"], data["p2_seed"]) == (3, 2)
+    assert cee["filled_in"] == {"seed": 3, "id": "hivee:p-c"}
+    assert _views(http).count("bracket") == 1
+
+    # Another match of the same players: found by the program and name.
+    later = _match("m-new", _player("Bob"), _player("Alice"),
+                   program="本戦")
+    http.answers["scoreboard"] = _scoreboard(current=None, queue=(later,))
+    data = provider.GetMatch("m-new")
+    assert [team[0].get("id") for team in data["entrants"]] == [
+        "hivee:p-b", "hivee:p-a"]
+    assert (data["p1_seed"], data["p2_seed"]) == (2, 1)
+    # A seed the overlay gives is the one handed out.
+    given = _match("m-x", _player("Bob", seed=7), _player("Nobody"),
+                   program="本戦")
+    http.answers["scoreboard"] = _scoreboard(current=given, queue=())
+    data = provider.GetMatch("m-x")
+    assert (data["p1_seed"], data["p2_seed"]) == (7, None)
+    assert "id" not in data["entrants"][1][0]
+
+
+def test_the_match_list_reads_a_group_as_a_start_gg_phase_group(provider):
+    """GetAnalysisPhaseGroup in start.gg's shape: the rounds keyed as
+    start.gg's, the sides the players' seeds, each set wired to where its
+    players went -- and AnalysisService's rows of it."""
+    from src.core import AnalysisService as analysis
+
+    group = provider.GetAnalysisPhaseGroup(f"{P_MAIN}#", strict=True)
+    assert group["entrants"] == [
+        {"players": [{"gamerTag": name}]}
+        for name in ("Alice", "Bob", "Cee", "Dan")]
+    assert group["progressionsOut"] == []
+    sets = group["sets"]
+    assert {key: [s["id"] for s in value] for key, value in sets.items()} \
+        == {"1": ["m1", "m2"], "2": ["m3"], "-1": ["m4"], "-2": ["m5"],
+            "3": ["m6"]}
+    m3, = sets["2"]
+    assert m3["finished"] and m3["score"] == [2, 1]
+    assert m3["fullRoundText"] == "Winners Final"
+    assert [(s["prereqType"], s["prereqId"], s["prereqPlacement"],
+             s["seedNum"]) for s in m3["slots"]] == [
+        ("set", "m1", 1, 1), ("set", "m2", 1, 3)]
+    m4, = sets["-1"]
+    assert [(s["prereqId"], s["prereqPlacement"]) for s in m4["slots"]] == [
+        ("m1", 2), ("m2", 2)]
+    m5, = sets["-2"]
+    assert not m5["finished"]
+    assert [(s["prereqId"], s["prereqPlacement"]) for s in m5["slots"]] == [
+        ("m3", 2), ("m4", 1)]
+    m6, = sets["3"]
+    assert [(s["prereqId"], s["seedNum"]) for s in m6["slots"]] == [
+        ("m3", 1), (None, None)]
+
+    phases = provider.GetTournamentPhases(strict=True)
+    entries = analysis.PhaseGroupEntries(phases)
+    assert len(entries) == 3                 # not NO_PHASES
+    answers = [provider.GetAnalysisPhaseGroup(groupId, strict=True)
+               for _, groupId, _ in entries]
+    rows, failed, answered = analysis.BuildRows(entries, answers)
+    assert (failed, answered) == (0, 3)
+    byPair = {(r["p1"]["name"], r["p2"]["name"]): r for r in rows}
+    upset = byPair[("Bob", "Cee")]
+    assert upset["score"] == [1, 2] and upset["upset"] == 1
+    assert upset["round"] == "本戦 · Winners Semi Final"
+    # Dan went on to the losers side: no "seed over" for his first loss
+    # (it would be with the winners sets unwired: every one placing 2nd).
+    assert byPair[("Alice", "Dan")]["seedOver"] is None
+    assert byPair[("Cee", "Bob")]["score"] is None      # not decided
+    # A DQ (no score entered) as start.gg answers one; a hidden player
+    # has no name, no seed.
+    dq = byPair[("Eve", "")]
+    assert dq["score"] == [0, -1]
+    assert dq["p2"] == {"seed": None, "name": ""}
+    assert dq["round"] == "サブ / Pool 1 · 総当たり（リーグ戦）"
+    # A player with no seed: a number past the seeds, still named.
+    side = provider.GetAnalysisPhaseGroup(f"{P_SIDE}#2")
+    assert side["entrants"][4:] == [{"players": [{"gamerTag": "Alice"}]},
+                                    {"players": [{"gamerTag": "Fay"}]}]
+
+
+def test_the_last_sets_are_the_player_s_decided_sets_latest_first(provider,
+                                                                  http):
+    answered = []
+    provider.GetLastSets(playerID="hivee:p-b", playerNumber="2",
+                         callback=SimpleNamespace(emit=answered.append))
+    assert answered == [{"playerNumber": "2", "last_sets": [
+        {"phase_id": "", "phase_name": "本戦", "round_name": "Losers Round 1",
+         "player1_score": 2, "player1_seed": 2, "player1_team": "",
+         "player1_name": "Bob",
+         "player2_score": 0, "player2_seed": 4, "player2_team": "",
+         "player2_name": "Dan"},
+        {"phase_id": "", "phase_name": "本戦",
+         "round_name": "Winners Semi Final",
+         "player1_score": 1, "player1_seed": 2, "player1_team": "",
+         "player1_name": "Bob",
+         "player2_score": 2, "player2_seed": 3, "player2_team": "",
+         "player2_name": "Cee"}]}]
+
+    answered.clear()
+    provider.GetLastSets(playerID="hivee:p-e", playerNumber="1",
+                         callback=SimpleNamespace(emit=answered.append))
+    eve, = answered[0]["last_sets"]
+    assert (eve["phase_id"], eve["player1_score"], eve["player2_score"],
+            eve["player2_name"]) == ("1", 0, -1, "")
+    # No seed: 0, as start.gg's (a None is no delta row).
+    assert (eve["player1_seed"], eve["player2_seed"]) == (0, 0)
+    assert _views(http) == ["bracket"]
+
+
+def test_the_programs_last_sets_go_by_when_they_started():
+    payload = _bracket()
+    payload["matches"][7].update(state="completed", winner=0)
+    names = [row["phase_name"] for row in hivee.LastSets(payload, "p-a")]
+    assert names == ["サブ", "本戦", "本戦"]
+    payload["programs"][1]["startedAt"] = "2026-11-30T10:00:00Z"
+    names = [row["phase_name"] for row in hivee.LastSets(payload, "p-a")]
+    assert names == ["本戦", "本戦", "サブ"]
+
+
+def test_the_last_sets_of_no_hivee_player_answer_none_without_a_request(
+        provider, http, monkeypatch):
+    """Asked of any provider (StatsService._RefreshLastSets): a start.gg
+    or local id has none here, without asking Hivee; a bracket that cannot
+    be read answers none too, so the board's are emptied."""
+    answered = []
+    for playerId in (5, [1, 2], "p-a", "hivee:"):
+        provider.GetLastSets(playerID=playerId, playerNumber="1",
+                             callback=SimpleNamespace(emit=answered.append),
+                             progress_callback=None, cancel_event=None)
+    assert answered == [{"playerNumber": "1", "last_sets": []}] * 4
     assert http.calls == []
+    http.answers["bracket"] = 500
+    provider.GetLastSets(playerID="hivee:p-a", playerNumber="1",
+                         callback=SimpleNamespace(emit=answered.append))
+    assert answered[-1] == {"playerNumber": "1", "last_sets": []}
+
+
+def test_a_hivee_player_id_never_reaches_start_gg_s_statistics(autonaApp):
+    """A board keeps a Hivee set's players after the tournament is
+    replaced: start.gg is not asked for their ids -- each statistic answers
+    none. The Hivee provider is asked for its own."""
+    from src.AutonaTournamentDataProvider import AutonaTournamentDataProvider
+
+    asked = []
+    adapter = AutonaTournamentDataProvider()
+    adapter.provider = SimpleNamespace(
+        name="StartGG",
+        GetRecentSets=lambda **kw: asked.append("recent"),
+        GetLastSets=lambda **kw: asked.append("last"),
+        GetPlayerHistoryStandings=lambda **kw: asked.append("history"))
+    answered = []
+    reply = SimpleNamespace(emit=answered.append)
+    adapter.GetLastSets(reply, "hivee:p-a", "1")
+    adapter.GetPlayerHistoryStandings(reply, "hivee:p-a", "2", 1386)
+    adapter.GetRecentSets(reply, [1, 2], "hivee:p-b", 1386)
+    assert asked == []
+    assert answered[0] == {"playerNumber": "1", "last_sets": []}
+    assert answered[1] == {"playerNumber": "2", "history_sets": []}
+    assert answered[2]["sets"] == [] and answered[2]["request_time"] > 0
+    assert AutonaTournamentDataProvider._ForeignId(
+        adapter.provider, [1, 2], 7) is False
+    assert AutonaTournamentDataProvider._ForeignId(
+        HiveeDataProvider(API_URL, None), "hivee:p-a") is False
+
+
+# ── the entrants ─────────────────────────────────────────────────────────
+
+def test_the_entrants_land_in_the_player_db_without_their_ids(
+        provider, monkeypatch, tmp_path):
+    """The participants with a name, once each, into the player DB as
+    start.gg's entrants are -- seed and mains (most played first), no id,
+    nothing the DB keeps of its own overwritten -- saved with no
+    participant id, made the name candidates and the stream title's top
+    entrants."""
+    import json
+
+    from src.AutonaPlayerDB import AutonaPlayerDB
+    from src.core.PlayerDB import PlayerDB
+    from src.core.StreamService import StreamService
+
+    db = PlayerDB(path=str(tmp_path / "local_players.json"),
+                  legacyCsvPath=str(tmp_path / "none.csv"))
+    db.database["Alice"] = {"gamerTag": "Alice", "twitter": "alice_x",
+                            "id": [11, 22],
+                            "mains": {"ssbu": [["Mario", 3]]}}
+    # Mains of another game only, a seed of its own, an old row's string.
+    db.database["Cee"] = {"gamerTag": "Cee", "mains": {"other": [["X", 1]]}}
+    db.database["Eve"] = {"gamerTag": "Eve", "seed": 9, "mains": "{}"}
+    monkeypatch.setattr(PlayerDB, "instance", db)
+    candidates, top = [], []
+    monkeypatch.setattr(
+        AutonaPlayerDB, "SetTournamentPlayers",
+        staticmethod(lambda tags, cancel_event=None: candidates.append(tags)))
+    monkeypatch.setattr(StreamService, "instance", SimpleNamespace(
+        SetTopEntrants=lambda entrants, cancelled=None: top.append(entrants)))
+    monkeypatch.setattr(HiveeDataProvider, "_Codename",
+                        staticmethod(lambda: "ssbu"))
+
+    provider._EntrantsJob(cancel_event=threading.Event())
+
+    assert candidates == [{"Alice", "Bob", "Cee", "Dan", "Eve", "Fay"}]
+    assert top == [[{"seed": 1, "gamerTag": "Alice"},
+                    {"seed": 2, "gamerTag": "Bob"},
+                    {"seed": 3, "gamerTag": "Cee"},
+                    {"seed": 4, "gamerTag": "Dan"},
+                    {"seed": 999999, "gamerTag": "Eve"},
+                    {"seed": 999999, "gamerTag": "Fay"}]]
+    alice = db.Get("Alice")
+    # The start.gg id, X handle and the DB's own SSBU mains stay.
+    assert alice["id"] == [11, 22] and alice["twitter"] == "alice_x"
+    assert alice["seed"] == 1
+    assert alice["mains"] == {"ssbu": [["Mario", 3]]}
+    # A player with no SSBU mains gets this event's characters.
+    assert db.Get("Cee")["mains"] == {"other": [["X", 1]],
+                                      "ssbu": [["Kazuya", 0]]}
+    assert db.Get("Dan")["mains"] == {"ssbu": [["Fox", 0]]}
+    # No seed in the event: the stored one is not put over with None.
+    assert db.Get("Eve")["seed"] == 9 and "seed" not in db.Get("Fay")
+    assert "id" not in db.Get("Bob") and "mains" not in db.Get("Bob")
+    assert all(not hivee.ParticipantOf(p.get("id"))
+               for _, p in db.Items())
+
+    saved = (tmp_path / "local_players.json").read_text(encoding="utf-8")
+    for pid in ("p-a", "p-b", "p-c", "p-d", "p-e", "p-f"):
+        assert pid not in saved
+    assert {p["gamerTag"] for p in json.loads(saved)} == {
+        "Alice", "Bob", "Cee", "Dan", "Eve", "Fay"}
+
+    # Another tournament loaded meanwhile: nothing.
+    stopped = threading.Event()
+    stopped.set()
+    candidates.clear()
+    provider._EntrantsJob(cancel_event=stopped)
+    assert candidates == []
+
+
+def test_no_bracket_leaves_the_whole_player_db_as_the_candidates(
+        provider, http, monkeypatch):
+    from src.AutonaPlayerDB import AutonaPlayerDB
+    from src.core.PlayerDB import PlayerDB
+
+    http.answers["bracket"] = 404
+    monkeypatch.setattr(PlayerDB, "instance", SimpleNamespace(
+        AddPlayers=lambda *a, **kw: pytest.fail("no players to add")))
+    monkeypatch.setattr(
+        AutonaPlayerDB, "SetTournamentPlayers",
+        staticmethod(lambda *a, **kw: pytest.fail("no candidates")))
+    provider._EntrantsJob(cancel_event=threading.Event())
+
+
+def test_entrants_are_once_each_by_participant_with_their_first_seed():
+    payload = _bracket()
+    players, top = hivee.Entrants(payload, "ssbu")
+    alice, = [p for p in players if p["gamerTag"] == "Alice"]
+    # Seed 1 in 本戦 (the first program), 5 in サブ.
+    assert alice["seed"] == 1
+    assert alice["mains"] == {"ssbu": [["Mario"], ["Fox"]]}
+    assert set(alice) == {"gamerTag", "seed", "mains"}
+    eve, = [p for p in players if p["gamerTag"] == "Eve"]
+    assert eve == {"gamerTag": "Eve"}
+    assert len(players) == 6
 
 
 # ── the stream follow ────────────────────────────────────────────────────
@@ -1015,29 +1599,34 @@ def test_the_tournament_is_the_event_s_title_and_ssbu(provider):
 
 
 def test_what_the_overlay_does_not_carry_answers_empty(provider, http):
-    failed = []
-    assert provider.GetMatches(strict=True,
-                               failed_pages=failed.append) == []
-    assert failed == []
-    assert provider.GetTournamentPhases(strict=True) == []
     assert provider.GetTournamentPhaseGroup(1) == {}
     assert provider.GetStandings(8) == []
     assert http.calls == []
 
 
-def test_the_entrants_are_the_whole_player_db(provider, monkeypatch):
-    import threading
-
+def test_the_entrants_job_starts_once_the_filter_is_dropped(provider,
+                                                            monkeypatch):
+    """The tournament filter a tournament loaded before set is dropped at
+    once; the bracket is read by a job of the executor (none once another
+    tournament was loaded)."""
     from src.AutonaPlayerDB import AutonaPlayerDB
-    cleared = []
+    from src.core.TaskExecutor import TaskExecutor
+
+    cleared, submitted = [], []
     monkeypatch.setattr(AutonaPlayerDB, "ClearTournamentPlayers",
                         staticmethod(lambda: cleared.append(1)))
-    provider.GetEntrants(cancel_event=threading.Event())
+    monkeypatch.setattr(TaskExecutor, "instance", SimpleNamespace(
+        submit=lambda fn, **kw: submitted.append((fn, kw))))
+    cancel = threading.Event()
+    provider.GetEntrants(cancel_event=cancel)
     assert cleared == [1]
+    assert [(fn.__name__, kw) for fn, kw in submitted] == [(
+        "_EntrantsJob", {"cancel_event": cancel,
+                         "task_name": "Hivee entrants"})]
     stopped = threading.Event()
     stopped.set()
     provider.GetEntrants(cancel_event=stopped)
-    assert cleared == [1]
+    assert cleared == [1] and len(submitted) == 1
 
 
 def test_the_adapter_loads_a_hivee_url_with_this_provider(autonaApp,
@@ -1160,6 +1749,40 @@ def test_an_update_fills_the_board_in_and_keeps_a_picked_skin(
     apply_set(board, data)
     autonaApp.settle()
     assert _firstSkin(autonaApp, carol) == 2
+
+
+def test_a_bracket_read_puts_the_ids_and_seeds_on_the_board(
+        autonaApp, provider, http, monkeypatch):
+    """A queued match loaded before any bracket read: once one is read, the
+    follow's update brings each player's id (the event's last sets ask with
+    it) and the seed the queue does not give onto the board's slots."""
+    from tests.conftest import HARNESS_GAME, apply_set
+
+    autonaApp.loadCharacters()
+    board = autonaApp.ready(1)
+    monkeypatch.setattr(HiveeDataProvider, "_Codename",
+                        staticmethod(lambda: HARNESS_GAME))
+    cee = f"score.{board}.team.1.player.1"
+    bob = f"score.{board}.team.2.player.1"
+    http.answers["scoreboard"] = _scoreboard(current=None, queue=(_match(
+        "m5", _player("Cee", 1), _player("Bob", 1), label="Losers Final",
+        bracket="losers", program="本戦"),))
+    data = provider.GetMatch("m5")
+    data.update({"overwrite": True, "no_mains": False})
+    apply_set(board, data)
+    autonaApp.settle()
+    assert not autonaApp.get(f"{cee}.id") and not autonaApp.get(f"{cee}.seed")
+
+    provider.GetTournamentPhases()           # a bracket read
+    data = provider.GetMatch("m5")
+    data.update({"overwrite": False, "no_mains": False})
+    apply_set(board, data)
+    autonaApp.settle()
+    assert autonaApp.get(f"{cee}.id") == "hivee:p-c"
+    assert autonaApp.get(f"{bob}.id") == "hivee:p-b"
+    assert (autonaApp.get(f"{cee}.seed"), autonaApp.get(f"{bob}.seed")) == (
+        3, 2)
+    assert autonaApp.get(f"{cee}.name") == "Cee"
 
 
 # ── the Top 8 ────────────────────────────────────────────────────────────

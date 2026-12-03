@@ -31,7 +31,8 @@ from .core.TournamentService import HIVEE, TournamentService, UrlKind
 from .AutonaPlayerDB import AutonaPlayerDB
 from .Helpers import AutonaQtHelper
 from .TournamentDataProvider.TournamentDataProvider import TournamentDataProvider
-from .TournamentDataProvider.HiveeDataProvider import HiveeDataProvider
+from .TournamentDataProvider.HiveeDataProvider import (
+    HiveeDataProvider, ParticipantOf)
 from .TournamentDataProvider.StartGGDataProvider import StartGGDataProvider
 from .TournamentDataProvider.StartGGDataProvider import (
     ResolveEventUrl as ResolveStartGGEventUrl)
@@ -453,9 +454,25 @@ class AutonaTournamentDataProvider(QObject):
         provider = self.provider
         if provider is None:
             return
+        requestTime = time.time_ns()
+        if self._ForeignId(provider, id1, id2):
+            callback.emit({"sets": [], "request_time": requestTime})
+            return
         self._Fetch("recent sets", provider.GetRecentSets,
                     id1=id1, id2=id2, callback=callback,
-                    requestTime=time.time_ns(), videogame=videogame)
+                    requestTime=requestTime, videogame=videogame)
+
+    @staticmethod
+    def _ForeignId(provider, *playerIds):
+        """Whether a slot's id is a Hivee player's (HiveeDataProvider
+        .PlayerId: a participant of one Hivee event) while another provider
+        is loaded: start.gg is not asked for it -- the statistic answers
+        none -- as a board can keep a Hivee set's players after the
+        tournament is replaced."""
+        if isinstance(provider, HiveeDataProvider):
+            return False
+        return any(ParticipantOf(playerId) is not None
+                   for playerId in playerIds)
 
     @staticmethod
     def _ProviderPlayerId(playerId):
@@ -472,6 +489,9 @@ class AutonaTournamentDataProvider(QObject):
         provider = self.provider
         if provider is None:
             return
+        if self._ForeignId(provider, playerId):
+            callback.emit({"playerNumber": playerNumber, "last_sets": []})
+            return
         self._Fetch("last sets", provider.GetLastSets,
                     playerID=self._ProviderPlayerId(playerId),
                     playerNumber=playerNumber, callback=callback)
@@ -479,6 +499,9 @@ class AutonaTournamentDataProvider(QObject):
     def GetPlayerHistoryStandings(self, callback, playerId, playerNumber, gameType):
         provider = self.provider
         if provider is None:
+            return
+        if self._ForeignId(provider, playerId):
+            callback.emit({"playerNumber": playerNumber, "history_sets": []})
             return
         self._Fetch("player history", provider.GetPlayerHistoryStandings,
                     playerID=self._ProviderPlayerId(playerId),
