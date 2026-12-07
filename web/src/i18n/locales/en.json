@@ -1786,5 +1786,7 @@
     "plugins_reason_start_failed": "The job could not be started.",
     "plugins_reason_input_unavailable": "Discarded: the input could not be prepared.",
     "plugins_hook_load_failed": "The hooks could not be read. What is shown may be out of date.",
-    "plugins_hook_sample_running": "Running the sample..."
+    "plugins_hook_sample_running": "Running the sample...",
+    "number_increase": "Increase {{label}}",
+    "number_decrease": "Decrease {{label}}"
 }

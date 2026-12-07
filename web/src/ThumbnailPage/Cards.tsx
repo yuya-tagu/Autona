@@ -33,6 +33,12 @@ import {ConfirmDialog} from "../StreamPage/Dialogs";
 import PluginActionsMenu, {
     fileNameOf,
 } from "../PluginsPage/PluginActionsMenu";
+import {
+    SpinAdornment,
+    clampTo,
+    spinFieldSx,
+    useNumberGestures,
+} from "../NumberSpin";
 
 // The Thumbnail page's cards (ADR-005 S4p), the Qt サムネイル panel's groups:
 // the design (template and background), the items shown, the character
@@ -349,13 +355,26 @@ export function parseRange(text: string, min: number, max: number): number | nul
 // not as it is typed: each pause in the typing was a save and a preview of
 // a number on its way ("15" of "150"; S4p review). Out of the range it is
 // refused then, aloud, and the field shows the saved value again; emptied,
-// it just shows it again. While the field has focus, the saved value does
-// not overwrite what is typed. A percentage with its range under it, unless
+// it just shows it again. While something typed or moved is not sent, the
+// saved value does not overwrite it. A percentage with its range under it, unless
 // told otherwise (the Result page's ranks). With a `step`, the arrow keys go up
 // and down by it, as a spin box's do, and it is sent as typing is. With
 // `emptyAs`, that number is what an empty field stands for (the SCORE page's
 // seed: none is 0): it is shown as an empty field, and an emptied field is
 // sent as it.
+// A field with a `step` also has up and down buttons in it (NumberSpin), a
+// vertical drag of the mouse and the wheel while it has the focus. They move
+// the number shown -- typed, unsent text included -- and are sent
+// SPIN_SEND_MS after the last of them, once: the numbers a held button goes
+// through are not seen on the stream (nothing is sent while a button is held,
+// the wait starts when it is let go). A drag is sent when it is let go, and
+// leaves the field. Enter and leaving send at once, and so does anything
+// pressed outside the field. What is not sent yet is not overwritten by the
+// state's value, and is sent when the field goes. The sends are counted: while
+// one is not answered, the state's value (the answer to an earlier send) is
+// not drawn either, and is looked at when the last one is.
+export const SPIN_SEND_MS = 300;
+
 export function RangeField({label, value, range, send, percent = true,
                             width = 150, step, readOnly, emptyAs}: {
     label: string;
@@ -375,51 +394,214 @@ export function RangeField({label, value, range, send, percent = true,
         emptyAs !== undefined && typed.trim() === ""
             ? emptyAs : parseRange(typed, min, max));
     const [text, setText] = React.useState(shown(value));
-    const focused = React.useRef(false);
+    // What is shown, as of the last move (state is drawn a render later: moves
+    // in a row start from this).
+    const textRef = React.useRef(text);
+    const show = (next: string) => {
+        textRef.current = next;
+        setText(next);
+    };
+    const [input, setInput] = React.useState<HTMLInputElement | null>(null);
     const edited = React.useRef(false);
-    // Sent and not answered yet: shown meanwhile, not the old value.
-    const sending = React.useRef(false);
+    // Sends not answered yet: shown meanwhile, not the old value.
+    const sending = React.useRef(0);
+    // The values of those sends, the last of them, and whether the state's
+    // value changed while they were out (and was not drawn).
+    const sentValues = React.useRef<number[]>([]);
+    const skipped = React.useRef(false);
+    // Sent since the value last changed: the saved value is then not what the
+    // server has (2 sent as 3, back to 2 before the answer is drawn).
+    const sentSinceValue = React.useRef(false);
     const saved = React.useRef(value);
     saved.current = value;
+    const wait = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    // A move of the buttons, the wheel or a drag is not sent yet.
+    const moved = React.useRef(false);
+    // Buttons held down now: nothing is sent until they are let go.
+    const held = React.useRef(0);
+    const mounted = React.useRef(true);
+    // What a drag began from: put back if the drag is cancelled.
+    const beforeDrag = React.useRef({text: "", edited: false, moved: false});
 
     React.useEffect(() => {
-        if (!focused.current) {
-            setText(shown(value));
+        if (sending.current > 0) {
+            skipped.current = true;
+            return;
+        }
+        sentSinceValue.current = false;
+        if (!edited.current) {
+            show(shown(value));
         }
         // `shown` reads `emptyAs`, a constant of the caller's.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value]);
 
+    const cancelWait = () => {
+        if (wait.current !== null) {
+            clearTimeout(wait.current);
+            wait.current = null;
+        }
+    };
+
+    // Not while a button is held: its end starts the wait.
+    const armWait = () => {
+        cancelWait();
+        if (held.current === 0 && mounted.current) {
+            wait.current = setTimeout(() => confirmNow.current(),
+                                      SPIN_SEND_MS);
+        }
+    };
+
+    // The answers of all the sends are in.
+    const settled = () => {
+        sending.current -= 1;
+        if (sending.current > 0) {
+            return;
+        }
+        const last = sentValues.current[sentValues.current.length - 1];
+        const batch = sentValues.current;
+        sentValues.current = [];
+        if (skipped.current) {
+            skipped.current = false;
+            // An earlier one of ours: the last one is still to be drawn.
+            sentSinceValue.current = saved.current !== last
+                && batch.includes(saved.current);
+            // A value that is none of ours came meanwhile (the ones of ours
+            // are answers on their way): shown now.
+            if (!edited.current && saved.current !== last
+                && !batch.includes(saved.current)) {
+                show(shown(saved.current));
+            }
+        }
+    };
+
     const confirm = () => {
+        cancelWait();
+        moved.current = false;
         if (!edited.current) {
             return;
         }
         edited.current = false;
-        const number = parse(text);
+        const typed = textRef.current;
+        const number = parse(typed);
         if (number === null) {
-            if (text.trim() !== "") {
+            if (typed.trim() !== "") {
                 showSnackbar(i18n.t("thumbnail_out_of_range", {min, max}),
                              "error");
             }
-            setText(shown(saved.current));
+            show(shown(saved.current));
             return;
         }
-        setText(shown(number));
-        if (number === saved.current) {
+        show(shown(number));
+        if (number === saved.current && !sentSinceValue.current) {
             return;
         }
-        sending.current = true;
-        send(number).then(() => {
-            sending.current = false;
-        }, () => {
-            sending.current = false;
-            if (!focused.current) {
-                setText(shown(saved.current));
+        sending.current += 1;
+        sentValues.current.push(number);
+        sentSinceValue.current = true;
+        send(number).then(settled, () => {
+            settled();
+            if (sending.current === 0 && !edited.current) {
+                show(shown(saved.current));
             }
         });
     };
+    const confirmNow = React.useRef(confirm);
+    confirmNow.current = confirm;
+
+    // A button or the wheel: shown now, sent after a pause.
+    const nudge = (next: number) => {
+        show(shown(next));
+        edited.current = true;
+        moved.current = true;
+        armWait();
+    };
+
+    const current = () => parse(textRef.current) ?? saved.current;
+    const stepBy = (direction: 1 | -1) => {
+        nudge(clampTo(current() + direction * (step ?? 1), min, max));
+    };
+
+    const movable = Boolean(step) && !readOnly;
+    useNumberGestures(input, {
+        enabled: movable,
+        step: step ?? 1,
+        min,
+        max,
+        current,
+        onWheel: nudge,
+        onDragStart: () => {
+            beforeDrag.current = {text: textRef.current,
+                                  edited: edited.current,
+                                  moved: moved.current};
+            cancelWait();
+        },
+        onDrag: (next) => {
+            show(shown(next));
+            edited.current = true;
+        },
+        onDragEnd: (next) => {
+            show(shown(next));
+            edited.current = true;
+            confirm();
+            input?.blur();
+        },
+        onDragCancel: () => {
+            show(beforeDrag.current.text);
+            edited.current = beforeDrag.current.edited;
+            moved.current = beforeDrag.current.moved;
+            if (moved.current) {
+                armWait();
+            }
+        },
+    });
+
+    // Read-only meanwhile: what waits is dropped, the saved value shown.
+    React.useEffect(() => {
+        if (readOnly) {
+            cancelWait();
+            edited.current = false;
+            moved.current = false;
+            show(shown(saved.current));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [readOnly]);
+
+    // Anything pressed outside the field ends the wait: a press of a button
+    // does not take the focus, so there is no blur to send on, and what is
+    // pressed next (+1, 反映) must come after this number, not before it.
+    React.useEffect(() => {
+        if (!input) {
+            return undefined;
+        }
+        const flush = (event: Event) => {
+            if (moved.current
+                && !input.parentElement?.contains(event.target as Node)) {
+                confirmNow.current();
+            }
+        };
+        const page = input.ownerDocument;
+        page.addEventListener("pointerdown", flush, true);
+        page.addEventListener("keydown", flush, true);
+        return () => {
+            page.removeEventListener("pointerdown", flush, true);
+            page.removeEventListener("keydown", flush, true);
+        };
+    }, [input]);
+
+    // Gone with a move not sent: it is sent.
+    React.useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+            if (moved.current) {
+                confirmNow.current();
+            }
+        };
+    }, []);
 
     const invalid = text.trim() !== "" && parse(text) === null;
+    const at = current();
     return (
         <TextField
             size="small"
@@ -427,27 +609,49 @@ export function RangeField({label, value, range, send, percent = true,
             error={invalid}
             helperText={percent ? i18n.t("thumbnail_range", {min, max})
                 : undefined}
+            inputRef={setInput}
             slotProps={{
                 htmlInput: {inputMode: "numeric", readOnly},
                 input: percent ? {endAdornment:
                     <InputAdornment position="end">%</InputAdornment>}
+                    : step ? {endAdornment:
+                        <SpinAdornment
+                            label={label}
+                            onStep={stepBy}
+                            onPressStart={() => {
+                                held.current += 1;
+                                cancelWait();
+                            }}
+                            onPressEnd={() => {
+                                held.current = Math.max(0, held.current - 1);
+                                if (moved.current) {
+                                    armWait();
+                                }
+                            }}
+                            canUp={movable && at < max}
+                            canDown={movable && at > min}/>}
                     : undefined,
+                // The focus moving to the field's own buttons is not leaving.
+                root: {
+                    onBlur: (event: React.FocusEvent<HTMLElement>) => {
+                        if (event.relatedTarget instanceof Node
+                            && event.currentTarget.contains(event.relatedTarget)) {
+                            return;
+                        }
+                        if (edited.current) {
+                            confirm();
+                        } else if (sending.current === 0) {
+                            show(shown(saved.current));
+                        }
+                    },
+                },
             }}
             value={text}
             onChange={(event) => {
-                setText(event.target.value);
+                cancelWait();
+                moved.current = false;
+                show(event.target.value);
                 edited.current = true;
-            }}
-            onFocus={() => {
-                focused.current = true;
-            }}
-            onBlur={() => {
-                focused.current = false;
-                if (edited.current) {
-                    confirm();
-                } else if (!sending.current) {
-                    setText(shown(saved.current));
-                }
             }}
             onKeyDown={(event) => {
                 // Not while an IME composes: its Enter confirms the text.
@@ -457,13 +661,14 @@ export function RangeField({label, value, range, send, percent = true,
                            && (event.key === "ArrowUp"
                                || event.key === "ArrowDown")) {
                     event.preventDefault();
-                    const from = parse(text) ?? saved.current;
+                    cancelWait();
+                    moved.current = false;
                     const change = event.key === "ArrowUp" ? step : -step;
-                    setText(shown(Math.min(max, Math.max(min, from + change))));
+                    show(shown(clampTo(current() + change, min, max)));
                     edited.current = true;
                 }
             }}
-            sx={{width, flexShrink: 0}}
+            sx={{width, flexShrink: 0, ...(step ? spinFieldSx(movable) : {})}}
         />
     );
 }
