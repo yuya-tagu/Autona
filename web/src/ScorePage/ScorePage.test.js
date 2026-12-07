@@ -21,6 +21,7 @@ import table from "../Top8Page/characterPick.cases.json";
 import setCases from "./setRows.cases.json";
 import ScorePage, {POST_READ_DEBOUNCE_MS, runOutcome} from "./index";
 import {SEED_MAX, loadBody} from "./Cards";
+import {SPIN_SEND_MS} from "../ThumbnailPage/Cards";
 
 // The SCORE page in React (ADR-005 S4aa): the board of the battle format in
 // force (GET /battle-format, read again on `battle_format`), a held board
@@ -1430,6 +1431,29 @@ test("a board that is not held reads the other team's score from the board", asy
     expect(writes("POST", `${BOARD}/1/score:set`)).toEqual([{team1: 2, team2: 6}]);
     expect(reads(`${BOARD}/1`)).toBe(1);
     expect(reads(`${BOARD}/1/pending`)).toBe(before);
+});
+
+test("a score moved by its up button goes before the +1 pressed right after it", async () => {
+    server.pending[1].board = board({scores: [1, 2]});
+    await renderPage();
+    const label = i18n.t("score_score_of", {team: 1});
+    const up = screen.getByRole("button",
+                                {name: i18n.t("number_increase", {label})});
+    const plus = button("score_up", {team: 1});
+
+    fireEvent.pointerDown(up);
+    fireEvent.pointerUp(up);
+    // Within the wait: the press outside the field sends it first.
+    fireEvent.pointerDown(plus);
+    fireEvent.click(plus);
+    await settle();
+    await settle();
+    await settle(SPIN_SEND_MS);
+
+    const sent = requests()
+        .filter(({path}) => /score:(set|adjust)$/.test(path))
+        .map(({path}) => path.split("/").pop());
+    expect(sent).toEqual(["score:set", "score:adjust"]);
 });
 
 test("すべての入力値をリセット asks first", async () => {

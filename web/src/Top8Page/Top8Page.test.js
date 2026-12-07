@@ -686,6 +686,63 @@ test("scores are staged, and 反映 sends the matches typed into", async () => {
     expect(button("top8_apply")).toBeDisabled();
 });
 
+test("a score moved by its buttons is staged, and 反映 sends it", async () => {
+    await renderPage();
+    const up = (match, side) => screen.getByRole("button", {name: i18n.t(
+        "number_increase",
+        {label: i18n.t("top8_score", {match, side})})});
+
+    fireEvent.pointerDown(up("WSF1", 1));
+    fireEvent.pointerUp(up("WSF1", 1));
+    fireEvent.pointerDown(up("WSF1", 1));
+    fireEvent.pointerUp(up("WSF1", 1));
+    await settle(WRITE_TIMEOUT_MS);
+
+    expect(sent()).toEqual([]);
+    expect(scoreBox("WSF1", 1)).toHaveValue("2");
+    fireEvent.click(button("top8_apply"));
+    await settle();
+
+    expect(writes("POST", "/api/v1/top8/scores")).toEqual([{wsf1: [2, 0]}]);
+});
+
+test("a score moved by the wheel or a drag is staged, and the reset game does not move", async () => {
+    // jsdom has no PointerEvent: mouse events that carry the pointer's kind.
+    window.PointerEvent = class extends MouseEvent {
+        constructor(type, init = {}) {
+            super(type, init);
+            this.pointerId = init.pointerId ?? 1;
+            this.pointerType = init.pointerType ?? "mouse";
+        }
+    };
+    await renderPage();
+    const first = scoreBox("WSF1", 1);
+    act(() => first.focus());
+    fireEvent.wheel(first, {deltaY: -100});
+    expect(first).toHaveValue("1");
+
+    const second = scoreBox("WSF1", 2);
+    fireEvent.pointerDown(second, {clientX: 20, clientY: 100});
+    fireEvent.pointerMove(second, {clientX: 20, clientY: 60});
+    fireEvent.pointerUp(second, {clientX: 20, clientY: 60});
+    await settle(WRITE_TIMEOUT_MS);
+
+    expect(second).toHaveValue("3");
+    expect(sent()).toEqual([]);
+    fireEvent.click(button("top8_apply"));
+    await settle();
+    expect(writes("POST", "/api/v1/top8/scores")).toEqual([{wsf1: [1, 3]}]);
+
+    // Not on yet: the field is disabled, and so are its buttons.
+    const reset = scoreBox("RESET", 1);
+    fireEvent.pointerDown(reset, {clientX: 20, clientY: 100});
+    fireEvent.pointerMove(reset, {clientX: 20, clientY: 40});
+    fireEvent.pointerUp(reset, {clientX: 20, clientY: 40});
+    expect(reset).toHaveValue("0");
+    expect(screen.getByRole("button", {name: i18n.t("number_increase", {
+        label: i18n.t("top8_score", {match: "RESET", side: 1})})})).toBeDisabled();
+});
+
 test("a change of the matches drops what is staged, a player's does not", async () => {
     await renderPage();
 

@@ -20,6 +20,12 @@ import {useStateChoice} from "../PanelShell/useStateChoice";
 import {usePanelShell} from "../PanelShell/context";
 import {ConfirmDialog} from "../StreamPage/Dialogs";
 import {
+    SpinAdornment,
+    clampTo,
+    spinFieldSx,
+    useNumberGestures,
+} from "../NumberSpin";
+import {
     CharacterEntry,
     CharacterPick,
     Characters,
@@ -577,6 +583,69 @@ export function scoreValue(typed: string): number {
     return Math.min(Math.max(Number.isFinite(value) ? value : 0, 0), SCORE_MAX);
 }
 
+// One score field: typed into, or moved by its up and down buttons, a
+// vertical drag and the wheel (NumberSpin). All only stage the number (it is
+// sent by 反映). Nothing moves on a disabled field.
+function ScoreField({value, label, disabled, onType}: {
+    value: string;
+    label: string;
+    disabled: boolean;
+    onType: (typed: string) => void;
+}) {
+    const [input, setInput] = React.useState<HTMLInputElement | null>(null);
+    const number = scoreValue(value);
+    // Moves in a row start from the last one, drawn or not.
+    const latest = React.useRef(number);
+    latest.current = number;
+    const before = React.useRef(value);
+    const move = (next: number) => {
+        latest.current = next;
+        onType(String(next));
+    };
+    useNumberGestures(input, {
+        enabled: !disabled,
+        step: 1,
+        min: 0,
+        max: SCORE_MAX,
+        current: () => latest.current,
+        onWheel: move,
+        onDragStart: () => {
+            before.current = value;
+        },
+        onDrag: move,
+        onDragEnd: move,
+        onDragCancel: () => onType(before.current),
+    });
+    return (
+        <TextField
+            size="small"
+            disabled={disabled}
+            value={value}
+            inputRef={setInput}
+            onChange={(event) => onType(digits(event.target.value))}
+            onFocus={(event) => event.target.select()}
+            slotProps={{
+                htmlInput: {
+                    inputMode: "numeric",
+                    "aria-label": label,
+                    style: {textAlign: "center"},
+                },
+                input: {endAdornment:
+                    <SpinAdornment
+                        label={label}
+                        canUp={!disabled && number < SCORE_MAX}
+                        canDown={!disabled && number > 0}
+                        onStep={(direction) => move(
+                            clampTo(latest.current + direction, 0, SCORE_MAX))}
+                    />},
+            }}
+            sx={{width: SCORE_FIELD_WIDTH, ...spinFieldSx(!disabled)}}
+        />
+    );
+}
+
+const SCORE_FIELD_WIDTH = 64;
+
 // One match of the table. Memoized, and given its players' labels rather
 // than the players: a typed score re-renders its own row, a player's edit
 // the rows that name them -- not the eleven rows of two fields each time.
@@ -596,23 +665,15 @@ function ScoreRow({id, match, left, right, staged, stage}: {
     const enabled = id !== "gf_reset" || Boolean(match?.active);
     const short = SHORT_MATCH_LABELS[id];
     const input = (side: 0 | 1) => (
-        <TextField
-            size="small"
+        <ScoreField
             disabled={!enabled}
             value={shown[side]}
-            onChange={(event) => {
+            label={i18n.t("top8_score", {match: short, side: side + 1})}
+            onType={(typed) => {
                 const next: StagedScore = [...shown];
-                next[side] = digits(event.target.value);
+                next[side] = typed;
                 stage(id, next);
             }}
-            onFocus={(event) => event.target.select()}
-            slotProps={{htmlInput: {
-                inputMode: "numeric",
-                "aria-label": i18n.t("top8_score", {match: short,
-                                                    side: side + 1}),
-                style: {textAlign: "center"},
-            }}}
-            sx={{width: 52}}
         />
     );
     const name = (label: string, align: "right" | "left") => (
@@ -632,7 +693,7 @@ function ScoreRow({id, match, left, right, staged, stage}: {
             role="group"
             aria-label={short}
             sx={{display: "grid", alignItems: "center", columnGap: 1,
-                 gridTemplateColumns: "48px minmax(0, 1fr) 52px 52px minmax(0, 1fr)"}}
+                 gridTemplateColumns: `48px minmax(0, 1fr) ${SCORE_FIELD_WIDTH}px ${SCORE_FIELD_WIDTH}px minmax(0, 1fr)`}}
         >
             <Typography
                 variant="body2"

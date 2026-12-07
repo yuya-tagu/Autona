@@ -104,13 +104,66 @@ test("a row typed on the page is saved, and there after a reload", async ({page,
 test("a rank goes when it is confirmed", async ({page, request}) => {
     await page.goto(serverUrl("/web/result"));
     const rank = page.getByRole("region", {name: "Row 3", exact: true})
-        .getByLabel("Rank");
+        .getByLabel("Rank", {exact: true});
 
     await rank.fill("9");
     await rank.press("Enter");
 
     await expect.poll(async () => (await described(request)).players[2].rank)
         .toBe(9);
+});
+
+test("a rank moved by its up button is saved", async ({page, request}) => {
+    await page.goto(serverUrl("/web/result"));
+    const row = page.getByRole("region", {name: "Row 3", exact: true});
+    const up = row.getByRole("button", {name: "Increase Rank"});
+
+    await up.click();
+    await up.click();
+
+    await expect(row.getByLabel("Rank", {exact: true})).toHaveValue("5");
+    await expect.poll(async () => (await described(request)).players[2].rank)
+        .toBe(5);
+});
+
+test("a rank dragged up with the mouse is saved when it is let go", async ({page, request}) => {
+    await page.goto(serverUrl("/web/result"));
+    const rank = page.getByRole("region", {name: "Row 3", exact: true})
+        .getByLabel("Rank", {exact: true});
+    // Hovered first: Playwright waits for the field to hold still, and the
+    // pointer is on it (its left part, away from the buttons).
+    await rank.hover({position: {x: 12, y: 10}});
+    const box = (await rank.boundingBox())!;
+    const x = box.x + 12;
+    const y = box.y + 10;
+
+    await page.mouse.down();
+    await page.mouse.move(x, y - 40, {steps: 8});
+    await expect(rank).toHaveValue("6");
+    expect((await described(request)).players[2].rank).toBe(3);
+    await page.mouse.up();
+
+    await expect.poll(async () => (await described(request)).players[2].rank)
+        .toBe(6);
+    await expect(rank).not.toBeFocused();
+});
+
+test("the wheel moves a rank only while its field has the focus", async ({page, request}) => {
+    await page.goto(serverUrl("/web/result"));
+    const rank = page.getByRole("region", {name: "Row 3", exact: true})
+        .getByLabel("Rank", {exact: true});
+
+    await rank.hover();
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(700);
+    expect((await described(request)).players[2].rank).toBe(3);
+    await expect(rank).toHaveValue("3");
+
+    await rank.focus();
+    await rank.hover();
+    await page.mouse.wheel(0, -100);
+    await expect.poll(async () => (await described(request)).players[2].rank)
+        .toBe(4);
 });
 
 test("the layout chosen is saved and says the rows, and one changed elsewhere is followed", async ({page, request}) => {

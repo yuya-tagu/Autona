@@ -1779,5 +1779,7 @@
     "plugins_reason_start_failed": "ジョブを開始できませんでした。",
     "plugins_reason_input_unavailable": "入力を用意できなかったため破棄しました。",
     "plugins_hook_load_failed": "フックの状態を読めませんでした。表示は古いかもしれません。",
-    "plugins_hook_sample_running": "サンプルを実行中…"
+    "plugins_hook_sample_running": "サンプルを実行中…",
+    "number_increase": "{{label}}を増やす",
+    "number_decrease": "{{label}}を減らす"
 }

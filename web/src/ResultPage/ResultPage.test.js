@@ -24,6 +24,7 @@ import {LOAD_ATTEMPTS, LOAD_RETRY_MS} from "../PanelShell/requests";
 import table from "../Top8Page/characterPick.cases.json";
 import ResultPage, {PREVIEW_DEBOUNCE_MS, READ_DEBOUNCE_MS} from "./index";
 import {errorText} from "./Cards";
+import {SPIN_SEND_MS} from "../ThumbnailPage/Cards";
 
 // The tournament result's page in React (ADR-005 S4r): it reads and writes
 // /api/v1/result, asks for a preview PREVIEW_DEBOUNCE_MS after a change while
@@ -616,6 +617,97 @@ test("a rank goes on Enter or on leaving, within its range", async () => {
     await settle();
     expect(writes("PATCH", `${RESULT}/players/1`)).toEqual([{rank: 5}]);
     expect(rank.value).toBe("5");
+});
+
+// The rank's up and down buttons (NumberSpin): a press moves the number shown,
+// and it is sent once, SPIN_SEND_MS after the last move.
+function spin(slot, direction) {
+    return within(row(slot)).getByRole("button", {
+        name: i18n.t(direction === "up" ? "number_increase" : "number_decrease",
+                     {label: i18n.t("result_rank")})});
+}
+
+function press(button) {
+    fireEvent.pointerDown(button);
+    fireEvent.pointerUp(button);
+}
+
+test("a rank moved by its buttons is sent once, after the last move", async () => {
+    await renderPage();
+
+    press(spin(1, "up"));
+    press(spin(1, "up"));
+    press(spin(1, "up"));
+    await settle(SPIN_SEND_MS - 1);
+
+    expect(field(1, "result_rank").value).toBe("4");
+    expect(writes("PATCH", `${RESULT}/players/1`)).toEqual([]);
+    await settle(1);
+
+    expect(writes("PATCH", `${RESULT}/players/1`)).toEqual([{rank: 4}]);
+});
+
+test("a rank moved by its button and then left is sent at once, and not again", async () => {
+    await renderPage();
+    const rank = field(1, "result_rank");
+    fireEvent.focus(rank);
+
+    press(spin(1, "up"));
+    fireEvent.blur(rank);
+    await settle();
+    await settle(SPIN_SEND_MS * 2);
+
+    expect(writes("PATCH", `${RESULT}/players/1`)).toEqual([{rank: 2}]);
+});
+
+test("a typed rank and a button's move are sent as one", async () => {
+    await renderPage();
+    const rank = field(1, "result_rank");
+    fireEvent.focus(rank);
+    fireEvent.change(rank, {target: {value: "7"}});
+
+    // The focus goes to the field's own button: that is not leaving it.
+    fireEvent.blur(rank, {relatedTarget: spin(1, "up")});
+    press(spin(1, "up"));
+    await settle(SPIN_SEND_MS);
+
+    expect(writes("PATCH", `${RESULT}/players/1`)).toEqual([{rank: 8}]);
+});
+
+test("a rank moved and put back before the answer is drawn is sent again", async () => {
+    await renderPage();
+
+    press(spin(1, "up"));
+    await settle(SPIN_SEND_MS);
+    press(spin(1, "down"));
+    await settle(SPIN_SEND_MS);
+
+    expect(writes("PATCH", `${RESULT}/players/1`))
+        .toEqual([{rank: 2}, {rank: 1}]);
+});
+
+test("a rank moved is sent when its page goes", async () => {
+    const page = await renderPage();
+
+    press(spin(1, "up"));
+    page.unmount();
+    await settle();
+
+    expect(writes("PATCH", `${RESULT}/players/1`)).toEqual([{rank: 2}]);
+});
+
+test("the buttons of a rank that is read-only do not move it", async () => {
+    await renderPage();
+    const release = hold("POST", `${RESULT}:reorder`);
+    fireEvent.click(moveButton(2, "down"));
+    await settle();
+
+    expect(spin(1, "up")).toBeDisabled();
+    expect(spin(1, "down")).toBeDisabled();
+    release();
+    await settle();
+    await settle(READ_DEBOUNCE_MS);
+    await settle();
 });
 
 test("a character is sent by its identifiers with the game it was picked on, and by its own place only",
