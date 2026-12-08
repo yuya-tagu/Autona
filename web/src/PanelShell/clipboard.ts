@@ -82,6 +82,43 @@ export function copyImage(url: string): Promise<void> {
     }, IMAGE_COPY_TIMEOUT_MS);
 }
 
+// How long a text still to be made may take to reach the clipboard (a read
+// of the server, and what is saved before it).
+export const MADE_TEXT_COPY_TIMEOUT_MS = 10000;
+
+// Put the text that `text` will give on the clipboard, once there is one. Call
+// it from the click itself: the clipboard is asked here, before this returns,
+// with the text still to come (as copyImageOnceMade does for an image), so
+// making it does not outlast the click's permission. A text that is not made
+// (`text` rejects, or not within the deadline) writes nothing and rejects. A
+// page with no async clipboard (a page from another computer over http) waits
+// for the text and uses the copy command (false: rejects).
+export function copyTextOnceMade(text: Promise<string>): Promise<void> {
+    // Its failure is the write's; not an unhandled one besides.
+    text.catch(() => undefined);
+    if (!(typeof ClipboardItem !== "undefined"
+          && navigator.clipboard?.write)) {
+        return withDeadline(() => text, MADE_TEXT_COPY_TIMEOUT_MS)
+            .then(copyText).then((copied) => {
+                if (!copied) {
+                    throw new Error("the copy command was refused");
+                }
+            });
+    }
+    let writing: Promise<void>;
+    try {
+        const blob = withDeadline(
+            () => text.then((made) => new Blob([made], {type: "text/plain"})),
+            MADE_TEXT_COPY_TIMEOUT_MS);
+        blob.catch(() => undefined);
+        writing = navigator.clipboard.write(
+            [new ClipboardItem({"text/plain": blob})]);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return withDeadline(() => writing, MADE_TEXT_COPY_TIMEOUT_MS);
+}
+
 // How long an image still to be drawn may take to reach the clipboard: the
 // render, behind whatever is being drawn already, and the copy.
 export const MADE_IMAGE_COPY_TIMEOUT_MS = 30000;

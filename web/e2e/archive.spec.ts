@@ -347,6 +347,45 @@ test("a finished job's sets are confirmed, IN dragged, and exported", async ({pa
     await expect(page.getByTestId("archive-export-progress")).toHaveCount(0);
 });
 
+// The chapters of the confirmed sets (YouTube's, for the stream archive's
+// description): a real page, a real click, the real clipboard. The route is
+// stubbed (the server's answer is tests/test_archive_jobs.py's).
+test("the chapters of the confirmed sets are copied to the clipboard", async ({page, context}) => {
+    const text = "0:00 Stream start\n1:00 Winners Final A vs B\n3:20 Losers Final C vs D";
+    const asked: string[] = [];
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await stubShell(page);
+    await stubJobs(page, {posts: [], puts: [],
+                          detail: () => ({job: job("done"), sets: REVIEW_SETS})});
+    // Registered after the job routes: it runs first.
+    await page.route("**/api/v1/archive/jobs/*/chapters*", (route) => {
+        asked.push(new URL(route.request().url()).searchParams.get("opening") ?? "");
+        return route.fulfill(envelope({
+            chapters: [{at: 0, label: "Stream start"}], text, valid: true,
+            problems: []}));
+    });
+    await page.goto(serverUrl(`/web/archive?job=${JOB_ID}`));
+    const first = page.getByTestId("archive-set-1");
+    await expect(first).toBeVisible({timeout: 15_000});
+    const button = page.getByTestId("archive-chapters");
+    await expect(button).toHaveText("Copy chapters");
+    // Nothing confirmed: nothing to copy.
+    await expect(button).toBeDisabled();
+
+    await first.click();
+    await expect(page.getByTestId("archive-confirm")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(first).toHaveAttribute("data-confirmed", "true");
+    await expect(button).toBeEnabled();
+    await button.click();
+
+    await expect(page.getByText("Chapters copied.")).toBeVisible();
+    expect(asked).toEqual(["Stream start"]);
+    // (The Windows clipboard keeps line breaks as CR LF.)
+    expect((await page.evaluate(() => navigator.clipboard.readText()))
+        .replace(/\r\n/g, "\n")).toBe(text);
+});
+
 test("a running job can be stopped and then resumed", async ({page}) => {
     let state = "running";
     const posts: string[] = [];

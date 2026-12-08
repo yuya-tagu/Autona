@@ -3063,6 +3063,24 @@ def get_archive_review(job_id):
     return ok(data={"review": review})
 
 
+@api_v1.route("/archive/jobs/<job_id>/chapters")
+@_no_store_answers
+@api_handler
+def get_archive_chapters(job_id):
+    # {"chapters": [{"at": s, "label"}], "text": the lines to paste into the
+    # stream archive's description, "valid": whether YouTube takes them,
+    # "problems": ["no_confirmed" | "too_few" | "merged" | "too_long"]}: the job's
+    # confirmed sets (its review) as chapters of the whole video. `opening`
+    # (optional) names the chapter at 0:00. 404 for an unknown id; 409 while
+    # its analysis runs or when it is not done.
+    try:
+        chapters = WebOps.get_archive_chapters(
+            job_id, request.args.get("opening"))
+    except archive.ArchiveError as error:
+        raise _archive_refused(error)
+    return ok(data=chapters)
+
+
 @api_v1.route("/archive/jobs/<job_id>/review", methods=["PUT"])
 @_no_store_answers
 @write_op("archive.job.review", log_keys_only=True,

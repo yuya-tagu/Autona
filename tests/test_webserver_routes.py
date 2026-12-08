@@ -154,6 +154,8 @@ EXPECTED_API_V1_ROUTES = [
     # the job, its save and the export SHELL.
     ('/api/v1/archive/jobs/<job_id>/review', 'api_v1.get_archive_review', 'GET,HEAD,OPTIONS'),
     ('/api/v1/archive/jobs/<job_id>/review', 'api_v1.archive_review_update', 'OPTIONS,PUT'),
+    # The stream's YouTube chapters from the confirmed sets: THIS_PC (names players).
+    ('/api/v1/archive/jobs/<job_id>/chapters', 'api_v1.get_archive_chapters', 'GET,HEAD,OPTIONS'),
     # The thumbnails and the titles' preview (ADR-006 A6): a set's
     # thumbnail THIS_PC as the job, the drawing and the preview (it starts
     # the worker) SHELL.
@@ -750,7 +752,7 @@ def test_the_classification_follows_the_rules():
               # The job's video and a set's frame (A3), as the job.
               "api_v1.get_archive_video", "api_v1.get_archive_frame",
               # The review (A4): the results name players, as the job's.
-              "api_v1.get_archive_review",
+              "api_v1.get_archive_review", "api_v1.get_archive_chapters",
               # The match log's days (ADR-006 A5): tournament names.
               "api_v1.get_archive_match_logs",
               # The title templates (A6): the aliases name players; a set's
@@ -882,7 +884,7 @@ def test_the_classification_follows_the_rules():
     # 76 of 160), and the layout kit's creation, AI text and folder reveal,
     # the shell's (ADR-008 L2: v1 76 of 163), and the thumbnail's live
     # preview payload, a read guarded as the pending board (ADR-008 D7 R2:
-    # v1 76 of 164).
+    # v1 76 of 164), and the stream's chapters, this PC's (v1 76 of 166).
     # A change here is a change of the policy.
     # (The render's held images, ADR-007 D4, are a class of their own.)
     legacy = [e for _r, e, _m in EXPECTED_ROUTES
@@ -894,7 +896,7 @@ def test_the_classification_follows_the_rules():
                for k in WebAccess.EVENT_ACCESS.values()) == 26
     assert sum(access[e] == WebAccess.WRITE
                for _r, e, _m in EXPECTED_API_V1_ROUTES) == 76
-    assert len(EXPECTED_API_V1_ROUTES) == 165
+    assert len(EXPECTED_API_V1_ROUTES) == 166
 
 
 def test_an_unknown_endpoint_or_event_is_guarded():

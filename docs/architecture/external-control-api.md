@@ -325,6 +325,7 @@ ADR-006。ページ（`web/src/ArchivePage/`）だけが呼ぶので API 一覧�
 | POST | `/archive/jobs/{id}:cancel` / `:resume` / `:reanalyze` | 中止 / 再開 / 結果データを付けた区切り直し |
 | GET | `/archive/jobs/{id}/video` / `/frames/{no}` | プレビュー動画（`Range` 対応）/ セットの背景フレーム |
 | GET / PUT | `/archive/jobs/{id}/review` | レビューの編集（確定・IN / OUT・割り当て・削除） |
+| GET | `/archive/jobs/{id}/chapters` | 確定したセットの YouTube チャプター（`chapters` / `text` / `valid` / `problems`。クエリ `opening` は 0:00 の名前。`problems` は `no_confirmed` / `too_few` / `merged` / `too_long`。無い id は 404、解析が完了していないと 409） |
 | POST | `/archive/jobs/{id}:export` | 確定分のクリップを書き出す |
 | POST | `/archive/results:prepare` | 結果データを用意（start.gg / 試合の記録 / JSON。最大 150 秒かかる） |
 | GET | `/archive/match-logs` / `/archive/characters` | 試合の記録の日付 / キャラのスキンとアイコン |

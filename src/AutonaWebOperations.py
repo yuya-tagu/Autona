@@ -973,6 +973,12 @@ def get_archive_review(jobId):
     return ArchiveJobService.instance.Review(jobId)
 
 
+def get_archive_chapters(jobId, opening=None):
+    """The YouTube chapters of the job's whole stream, from its confirmed
+    sets."""
+    return ArchiveJobService.instance.Chapters(jobId, opening)
+
+
 def save_archive_review(jobId, review):
     return ArchiveJobService.instance.SaveReview(jobId, review)
 
