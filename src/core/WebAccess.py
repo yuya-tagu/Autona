@@ -384,6 +384,7 @@ ROUTE_ACCESS = {
     # files into the job's folder) are the shell's, as the job's writes.
     # The export's cancel is the job's (archive_job_cancel).
     "api_v1.get_archive_review": THIS_PC,
+    "api_v1.get_archive_chapters": THIS_PC,
     "api_v1.archive_review_update": SHELL,
     "api_v1.archive_job_export": SHELL,
     # The results (ADR-006 A5): their preparation is the shell's, as the

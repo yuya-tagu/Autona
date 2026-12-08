@@ -2613,6 +2613,7 @@ _NOT_200 = {
     ("api_v1.archive_worker_cancel", None): 403,
     ("api_v1.get_archive_job", None): 404,
     ("api_v1.get_archive_review", None): 404,
+    ("api_v1.get_archive_chapters", None): 404,
     ("api_v1.get_archive_video", None): 404,
     ("api_v1.get_archive_frame", None): 404,
     ("api_v1.get_archive_thumb", None): 404,

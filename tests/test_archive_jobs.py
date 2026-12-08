@@ -2455,6 +2455,88 @@ def test_a_job_not_done_has_no_review(service, work, fake, tmp_path):
     _ended(service, job["id"])
 
 
+def test_the_chapters_are_the_confirmed_sets_as_reviewed(
+        service, work, fake, tmp_path):
+    _done(work, tmp_path)
+    # Nothing confirmed yet: no chapters.
+    assert service.Chapters(DONE_ID) == {
+        "chapters": [], "text": "", "valid": False,
+        "problems": ["no_confirmed"]}
+    # Set 2 is given a result and a new IN, set 3 is left unconfirmed.
+    service.SaveReview(DONE_ID, {"sets": {
+        "1": {"confirmed": True},
+        "2": {"confirmed": True, "start": 775.5, "set": UNUSED},
+        "3": {"confirmed": True}}})
+    chapters = service.Chapters(DONE_ID, "配信開始")
+    assert chapters["text"] == "\n".join([
+        "0:00 配信開始", "2:00 Winners Final Kappa vs Lambda",
+        "12:55 Losers Final Mu vs Lambda",
+        "23:20 Grand Final Kappa vs Mu"])
+    assert chapters["valid"] is True and chapters["problems"] == []
+    assert [c["at"] for c in chapters["chapters"]] == [0, 120, 775, 1400]
+    # No score in the text; the default opening when none is given.
+    assert "3-1" not in chapters["text"]
+    assert service.Chapters(DONE_ID)["chapters"][0]["label"] == "Opening"
+    # Taking a confirmation back leaves the set out.
+    service.SaveReview(DONE_ID, {"sets": {"1": {"confirmed": True}}})
+    assert service.Chapters(DONE_ID)["problems"] == ["too_few"]
+
+
+def test_the_chapters_leave_out_a_set_at_the_videos_end(
+        service, work, fake, tmp_path):
+    # sets.json's duration reaches Build: set 3 (1400 s) is 5 s from the end.
+    _done(work, tmp_path, sets=dict(REVIEW_SETS, duration=1405.0))
+    service.SaveReview(DONE_ID, {"sets": {
+        "1": {"confirmed": True}, "2": {"confirmed": True, "set": UNUSED},
+        "3": {"confirmed": True}}})
+    chapters = service.Chapters(DONE_ID)
+    assert [c["at"] for c in chapters["chapters"]] == [0, 120, 780]
+    assert chapters["problems"] == ["merged"]
+
+
+def test_the_chapters_opening_is_opening_when_the_route_has_none(
+        page, service, work, fake, tmp_path):
+    _done(work, tmp_path)
+    url = f"{BASE}/jobs/{DONE_ID}"
+    _data(page.put(f"{url}/review", json={"sets": {
+        "1": {"confirmed": True}, "3": {"confirmed": True}}}))
+    assert _data(page.get(f"{url}/chapters"))["text"].startswith(
+        "0:00 Opening\n")
+
+
+def test_the_chapters_of_a_job_not_done_are_refused(
+        service, work, fake, tmp_path):
+    _stored(work, DONE_ID, state="cancelled", source=SOURCE)
+    _refused(archive.NOT_DONE, service.Chapters, DONE_ID)
+    _refused(archive.NOT_FOUND, service.Chapters, "20261116-000000-zzzz")
+    # While its analysis runs.
+    _mode(fake, "slow")
+    job = service.Create(SOURCE)
+    _refused(archive.NOT_DONE, service.Chapters, job["id"])
+    service.Cancel(job["id"])
+    _ended(service, job["id"])
+
+
+def test_the_page_reads_the_chapters_through_the_route(
+        page, service, work, fake, tmp_path):
+    _done(work, tmp_path)
+    url = f"{BASE}/jobs/{DONE_ID}"
+    assert _data(page.get(f"{url}/chapters")) == {
+        "chapters": [], "text": "", "valid": False,
+        "problems": ["no_confirmed"]}
+    _data(page.put(f"{url}/review", json={"sets": {
+        "1": {"confirmed": True}, "3": {"confirmed": True}}}))
+    data = _data(page.get(f"{url}/chapters?opening=Stream%20start"))
+    assert data["text"] == "\n".join([
+        "0:00 Stream start", "2:00 Winners Final Kappa vs Lambda",
+        "23:20 Grand Final Kappa vs Mu"])
+    assert data["valid"] is True
+    _refusal(page.get(f"{BASE}/jobs/20261116-000000-zzzz/chapters"), 404,
+             "NOT_FOUND", archive.NOT_FOUND)
+    _stored(work, DONE_ID, state="cancelled", source=SOURCE)
+    _refusal(page.get(f"{url}/chapters"), 409, "CONFLICT", archive.NOT_DONE)
+
+
 def test_an_export_cuts_the_confirmed_sets(service, work, fake, tmp_path):
     argv = tmp_path / "argv.json"
     fake.setenv("FAKE_VODSPLIT_ARGV", str(argv))
@@ -3135,6 +3217,7 @@ def test_the_reads_are_this_pcs_and_the_writes_the_shells():
                  "get_archive_video": WebAccess.THIS_PC,
                  "get_archive_frame": WebAccess.THIS_PC,
                  "get_archive_review": WebAccess.THIS_PC,
+                 "get_archive_chapters": WebAccess.THIS_PC,
                  "get_archive_match_logs": WebAccess.THIS_PC,
                  "get_archive_templates": WebAccess.THIS_PC,
                  "get_archive_template": WebAccess.THIS_PC,

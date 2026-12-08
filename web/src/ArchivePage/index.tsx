@@ -27,7 +27,8 @@ import {BASE_URL} from "../env";
 import {ReduxState} from "../redux/store";
 import {DARK_TOKENS as tokens} from "../themes";
 import {apiErrorStatus, apiGetJson, apiPatch, apiPost, apiPut, ApiError} from "../api";
-import {FeedbackProvider} from "../ScoreboardPage/Feedback";
+import {FeedbackProvider, showSnackbar} from "../ScoreboardPage/Feedback";
+import {copyTextOnceMade} from "../PanelShell/clipboard";
 import JobProgressView from "./JobProgressView";
 import {
     ArchiveStatus,
@@ -155,6 +156,17 @@ const SET_VIEW_MARGIN = 30;
 // dispose): a view opened on the job again reads the review after them, so
 // its GET never overtakes the last PUT.
 const pendingSaves = new Map<string, Promise<unknown>>();
+
+// Why the chapters' text was not made (copyChapters).
+type ChaptersStop = {kind: "unsaved" | "none"} | {kind: "api"; error: unknown};
+
+// GET /jobs/<id>/chapters: the YouTube chapters of the confirmed sets.
+interface ChaptersAnswer {
+    chapters: {at: number; label: string}[];
+    text: string;
+    valid: boolean;
+    problems: string[];
+}
 
 interface Detail {
     job: Job;
@@ -936,7 +948,7 @@ function ThumbsState({thumbs, closed, onClose}: {
 // (A6); by the analysis' template, the sets split again with results
 // (ReanalyzePanel, opened under it).
 function ExportBar({jobId, shell, exported, total, confirmed, canExport, readOnly, starting,
-                    save, reviewError, onExport, onCancel, templates, event,
+                    save, reviewError, onExport, onChapters, onCancel, templates, event,
                     analysisTemplate, onTemplates, thumbs, onThumbs,
                     hasResults, cached, onReanalyze}: {
     jobId: string;
@@ -951,6 +963,7 @@ function ExportBar({jobId, shell, exported, total, confirmed, canExport, readOnl
     save: SaveState;
     reviewError: string;
     onExport: () => void;
+    onChapters: () => void;
     onCancel: () => void;
     templates: TemplateEntry[] | null;
     event: string | null | undefined;
@@ -1013,6 +1026,21 @@ function ExportBar({jobId, shell, exported, total, confirmed, canExport, readOnl
                         onClick={onThumbs}>
                     {i18n.t("archive_thumbs_make")}
                 </Button>
+                {/* The YouTube chapters of the whole stream, from the
+                    confirmed sets (a span keeps the tooltip on a disabled
+                    button). */}
+                <Tooltip title={i18n.t(confirmed === 0
+                    ? "archive_chapters_none" : "archive_chapters_hint")}>
+                    <span>
+                        <Button variant="outlined" size="small"
+                                data-testid="archive-chapters"
+                                disabled={confirmed === 0 || starting
+                                          || reviewError !== ""}
+                                onClick={onChapters}>
+                            {i18n.t("archive_chapters_copy")}
+                        </Button>
+                    </span>
+                </Tooltip>
                 {/* The installed plugins' actions on the clips exported. */}
                 {/* Waits until the export is done; the page's own probe says
                     whether this is the desktop's view. */}
@@ -1434,6 +1462,60 @@ function SetsView({job, sets, setNo, onSetNo, readOnly, shell, onAct, templates,
         }
     };
 
+    // Copy the YouTube chapters of the confirmed sets. The clipboard is asked
+    // in the click itself with the text still to come (copyTextOnceMade);
+    // meanwhile what is not saved yet goes first (GET .../chapters reads the
+    // server's review). Too few (or too long) chapters are copied all the
+    // same, with a warning.
+    const copyChapters = () => {
+        setStarting(true);
+        // Why the text was not made (else the clipboard refused it).
+        const made: {stop: ChaptersStop | null; answer: ChaptersAnswer | null}
+            = {stop: null, answer: null};
+        const text = (async () => {
+            if (!await (saver.current?.flush() ?? Promise.resolve(true))) {
+                made.stop = {kind: "unsaved"};
+                throw new Error("the review was not saved");
+            }
+            let data: ChaptersAnswer;
+            try {
+                data = await getData<ChaptersAnswer>(
+                    `${BASE}/jobs/${encodeURIComponent(job.id)}/chapters`
+                    + `?opening=${encodeURIComponent(i18n.t("archive_chapters_opening"))}`);
+            } catch (e) {
+                made.stop = {kind: "api", error: e};
+                throw e;
+            }
+            if (!data.text) {
+                made.stop = {kind: "none"};
+                throw new Error("no chapter");
+            }
+            made.answer = data;
+            return data.text;
+        })();
+        return copyTextOnceMade(text).then(() => {
+            const problems = made.answer?.problems ?? [];
+            if (made.answer?.valid) {
+                showSnackbar(i18n.t("archive_chapters_copied"), "success");
+            } else {
+                showSnackbar(i18n.t(problems.includes("too_few")
+                    || !problems.includes("too_long")
+                    ? "archive_chapters_copied_invalid"
+                    : "archive_chapters_copied_too_long"), "warning");
+            }
+        }, () => {
+            const stop = made.stop;
+            if (stop === null) {
+                showSnackbar(i18n.t("archive_chapters_copy_failed"), "error");
+            } else if (stop.kind === "none") {
+                showSnackbar(i18n.t("archive_chapters_none"), "info");
+            } else if (stop.kind === "api") {
+                showSnackbar(messageOf(stop.error), "error");
+            }
+            // Not saved: the save's own error is shown (as afterSaving).
+        }).finally(() => setStarting(false));
+    };
+
     const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
         const action = keyAction({
             key: event.key, ctrlKey: event.ctrlKey, altKey: event.altKey,
@@ -1502,6 +1584,7 @@ function SetsView({job, sets, setNo, onSetNo, readOnly, shell, onAct, templates,
                            starting={starting} save={save}
                            reviewError={reviewError}
                            onExport={() => afterSaving("export")}
+                           onChapters={copyChapters}
                            onCancel={() => onAct("cancel")}
                            templates={templates} event={sets.event}
                            analysisTemplate={sets.template}

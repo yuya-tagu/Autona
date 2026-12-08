@@ -246,8 +246,8 @@ from urllib.parse import urlsplit
 
 from loguru import logger
 
-from . import (ArchiveReview, ArchiveTemplates, ArchiveThumbnails,
-               ArchiveWorker, ImageImport)
+from . import (ArchiveChapters, ArchiveReview, ArchiveTemplates,
+               ArchiveThumbnails, ArchiveWorker, ImageImport)
 from . import PluginTypes as T
 from .GameAssetCatalog import GameAssetCatalog
 from .PluginJobs import PluginJobs
@@ -1573,6 +1573,27 @@ class ArchiveJobService:
         if kind == ANALYSIS or record["state"] != "done":
             return ArchiveReview.Empty()
         return self._ReadReview(jobDir, jobId, self._DoneSets(jobDir, jobId))
+
+    def Chapters(self, jobId, opening=None):
+        """The YouTube chapters of job `jobId`'s whole stream, from its
+        confirmed sets as reviewed (ArchiveChapters.Build: {"chapters",
+        "text", "valid", "problems"}); `opening` names the 0:00 chapter
+        (None: the default). Raises ArchiveError: NOT_FOUND, NOT_DONE (its
+        analysis runs or is not done: no sets to chapter), UNREADABLE (its
+        sets.json or review.json)."""
+        workDir = self.WorkDir()
+        jobDir = self._JobDir(jobId, workDir)
+        with self._lock:
+            self._Sweep(workDir)
+            record, kind = self._CurrentRecord(jobDir, jobId)
+        if kind == ANALYSIS or record["state"] != "done":
+            raise ArchiveError(NOT_DONE, "解析が完了したジョブだけチャプターを作れます。")
+        sets = self._DoneSets(jobDir, jobId)
+        review = self._ReadReview(jobDir, jobId, sets)
+        chosen = ArchiveReview.ExportSets(review, sets)
+        return ArchiveChapters.Build(
+            chosen, ArchiveReview.Duration(sets),
+            ArchiveChapters.OPENING_DEFAULT if opening is None else opening)
 
     def SaveReview(self, jobId, review):
         """Replace job `jobId`'s review with `review` ({"sets": {no:

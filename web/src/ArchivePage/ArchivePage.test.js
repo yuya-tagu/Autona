@@ -1241,6 +1241,158 @@ describe("the review screen", () => {
         }
     });
 
+    describe("the chapters", () => {
+        const path = `/api/v1/archive/jobs/${ID}/chapters?opening=`
+            + encodeURIComponent(i18n.t("archive_chapters_opening"));
+        const answer = (text, valid = true, problems = []) => () =>
+            Promise.resolve({data: {chapters: [], text, valid, problems}});
+        const TEXT = "0:00 Opening\n2:00 A vs B\n9:00 C vs D";
+        let written;
+        let writeText;
+        let gets;
+
+        // The text of a clipboard item's "text/plain" (a Blob promise).
+        const textOf = (blob) => new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.readAsText(blob);
+        });
+        const setClipboard = (modern) => {
+            written = [];
+            writeText = jest.fn(() => Promise.resolve());
+            if (modern) {
+                global.ClipboardItem = class {
+                    constructor(items) {
+                        this.items = items;
+                    }
+                };
+            } else {
+                delete global.ClipboardItem;
+            }
+            Object.defineProperty(navigator, "clipboard", {
+                configurable: true,
+                value: {
+                    writeText,
+                    // The item is taken while the click is still going: its
+                    // text is a promise, as copyTextOnceMade makes it.
+                    write: modern ? jest.fn(async (items) => {
+                        written.push(await textOf(
+                            await items[0].items["text/plain"]));
+                    }) : undefined,
+                },
+            });
+        };
+        const start = async (chapters) => {
+            installJob(SETS, {[path]: () => {
+                gets.push(1);
+                return chapters();
+            }});
+            const review = await open(1);
+            const button = screen.getByTestId("archive-chapters");
+            // Nothing confirmed: nothing to copy.
+            expect(button).toBeDisabled();
+            fireEvent.keyDown(review, {key: "Enter"});
+            expect(button).toBeEnabled();
+            return button;
+        };
+
+        beforeEach(() => {
+            gets = [];
+        });
+        afterEach(() => {
+            delete global.ClipboardItem;
+            delete navigator.clipboard;
+        });
+
+        test("are put on the clipboard in the click, after the save, and too few are warned",
+             async () => {
+            setClipboard(true);
+            let chapters = answer(TEXT);
+            const button = await start(() => chapters());
+            // Not waiting for the save's delay: the copy sends it first.
+            fireEvent.click(button);
+            // The clipboard was asked in the click, before anything was read.
+            expect(navigator.clipboard.write).toHaveBeenCalledTimes(1);
+            expect(gets).toEqual([]);
+            expect(await screen.findByText(i18n.t("archive_chapters_copied")))
+                .toBeTruthy();
+            expect(written).toEqual([TEXT]);
+            expect(puts()).toEqual([{sets: {1: {confirmed: true}}}]);
+            expect(apiPut.mock.invocationCallOrder[0])
+                .toBeLessThan(apiGetJson.mock.invocationCallOrder[
+                    apiGetJson.mock.calls.findIndex(([p]) => p === path)]);
+            expect(writeText).not.toHaveBeenCalled();
+
+            // Under 3 chapters: copied all the same, with the warning.
+            chapters = answer("0:00 Opening\n2:00 A vs B", false,
+                              ["too_few"]);
+            await waitFor(() => expect(button).toBeEnabled());
+            fireEvent.click(button);
+            expect(await screen.findByText(
+                i18n.t("archive_chapters_copied_invalid"))).toBeTruthy();
+            expect(written[1]).toBe("0:00 Opening\n2:00 A vs B");
+
+            // Too long: its own warning.
+            chapters = answer(TEXT, false, ["too_long"]);
+            await waitFor(() => expect(button).toBeEnabled());
+            fireEvent.click(button);
+            expect(await screen.findByText(
+                i18n.t("archive_chapters_copied_too_long"))).toBeTruthy();
+        });
+
+        test("are copied by the copy of text where there is no async clipboard item",
+             async () => {
+            setClipboard(false);
+            const button = await start(answer(TEXT));
+            fireEvent.click(button);
+            expect(await screen.findByText(i18n.t("archive_chapters_copied")))
+                .toBeTruthy();
+            expect(writeText).toHaveBeenCalledWith(TEXT);
+        });
+
+        test("a failed read says why and copies nothing", async () => {
+            setClipboard(true);
+            const button = await start(() => Promise.reject(Object.assign(
+                new Error("conflict"), {status: 409, detail: "not done"})));
+            fireEvent.click(button);
+            expect(await screen.findByText("not done")).toBeTruthy();
+            expect(written).toEqual([]);
+            await waitFor(() => expect(button).toBeEnabled());
+        });
+
+        test("no chapter says so and copies nothing", async () => {
+            setClipboard(true);
+            const button = await start(answer("", false, ["no_confirmed"]));
+            fireEvent.click(button);
+            expect(await screen.findByText(i18n.t("archive_chapters_none")))
+                .toBeTruthy();
+            expect(written).toEqual([]);
+        });
+
+        test("a clipboard that refuses says so", async () => {
+            setClipboard(true);
+            navigator.clipboard.write.mockImplementation(
+                () => Promise.reject(new Error("denied")));
+            const button = await start(answer(TEXT));
+            fireEvent.click(button);
+            expect(await screen.findByText(
+                i18n.t("archive_chapters_copy_failed"))).toBeTruthy();
+        });
+
+        test("a review that could not be read leaves the button off", async () => {
+            setClipboard(true);
+            installJob(SETS, {
+                [`/api/v1/archive/jobs/${ID}/review`]: () => Promise.reject(
+                    Object.assign(new Error("conflict"), {
+                        status: 409, detail: "review.json cannot be read"})),
+            });
+            render(<ArchivePage/>);
+            await screen.findByTestId("archive-review");
+            await screen.findByText(/review\.json/);
+            expect(screen.getByTestId("archive-chapters")).toBeDisabled();
+        });
+    });
+
     test("Enter held down or with Shift confirms nothing; Shift+I / O move nothing",
          async () => {
         const review = await open(1);
