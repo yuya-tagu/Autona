@@ -91,11 +91,13 @@ cp dist/Autona/Autona.exe ./Autona.exe
 
 ## 配布と自動アップデート
 
-ソースリポ `yuya-tagu/Autona` は **private**。アプリ内アップデーター
-（[src/AutonaUpdater.py](../../src/AutonaUpdater.py)）は **匿名** で GitHub
-Releases API を叩くため、private リポの release は配布 exe から取得できない。
-そこで **公開リリース専用リポジトリ `yuya-tagu/Autona-releases`（public）** に
-release だけを publish し、アップデーターはそちらを参照する（`GITHUB_REPO`）。
+release は、ソースリポ `yuya-tagu/Autona` ではなく
+**リリース専用リポジトリ `yuya-tagu/Autona-releases`（public）** に publish する。
+アプリ内アップデーター（[src/AutonaUpdater.py](../../src/AutonaUpdater.py)）は
+**匿名** で GitHub Releases API を叩き、そちらを参照する（`GITHUB_REPO`）。
+この構成はソースリポが private だった頃に作ったもの（private リポの release は
+配布 exe から取得できない）。ソースリポは現在 public だが、配布済みの exe が
+`Autona-releases` を参照しているため、publish 先は変えない。
 
 - **release タグは `v{version}`**。`{version}` は `assets/versions.json` の
   `program`。アップデーターは `tag.lstrip("v")` を local version と比較する
@@ -235,7 +237,7 @@ release だけを publish し、アップデーターはそちらを参照する
 
 - `workflow_dispatch` で起動。Web UI + exe をビルド → `gen_release.ps1` →
   public リポへ Release を publish する
-- **要シークレット**: private リポの Actions secrets に `RELEASE_REPO_TOKEN`
+- **要シークレット**: ソースリポ（`yuya-tagu/Autona`）の Actions secrets に `RELEASE_REPO_TOKEN`
   （`yuya-tagu/Autona-releases` への Contents:write 権限を持つ PAT）を登録
 - **未検証**: CI 上での PyInstaller ビルドは未確認。`workflow_dispatch` で一度
   通し、生成された ZIP の動作を確認してから常用すること。確実なのはローカル公開

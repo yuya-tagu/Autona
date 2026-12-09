@@ -132,7 +132,7 @@ cd <プロジェクトルート>
 gh release create v{X.Y.Z} release-windows.zip --repo yuya-tagu/Autona-releases --title v{X.Y.Z} --notes-file "{notes のフルパス}" --latest   # 認証手順は CLAUDE.local.md 参照
 ```
 
-- publish 先は **公開リポ `yuya-tagu/Autona-releases`**（ソースリポは private のため updater が読めない）
+- publish 先は **リリース専用リポ `yuya-tagu/Autona-releases`**（updater が読むのはこちら。ソースリポ `yuya-tagu/Autona` には release を作らない）
 - **`--latest` を付ける**（`publish_release.ps1` も付ける）。同じリポにワーカーのリリース（`worker-v*`）があり、updater は `releases/latest` を読む。
   どれを latest にするかを GitHub の判定に任せない
 - 同名タグが既にあると失敗する（`gh release create` のエラーに従う）
