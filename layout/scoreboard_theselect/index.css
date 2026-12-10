@@ -67,11 +67,13 @@ body {
   height: 65px;
   display: flex;
   align-items: center;
+  /* Each name is centred in its bar (a long one is scaled about the
+     centre: fit() in index.js). */
+  justify-content: center;
 }
 
-/* Each name starts at the dark end of its bar (beside the score). */
-.name-box.left { left: 401px; justify-content: flex-start; }
-.name-box.right { left: 1129px; justify-content: flex-end; }
+.name-box.left { left: 401px; }
+.name-box.right { left: 1129px; }
 
 .name-line {
   display: inline-flex;
@@ -86,9 +88,6 @@ body {
   paint-order: stroke fill;
   text-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
 }
-
-.name-box.left .name-line { transform-origin: left center; }
-.name-box.right .name-line { transform-origin: right center; }
 
 .losers {
   font-size: 0.56em;
