@@ -1,6 +1,7 @@
 # Builds Autona and publishes a GitHub Release to the PUBLIC distribution repo
-# (yuya-tagu/Autona-releases). The source repo is private, so the in-app
-# updater reads releases from that separate public repo.
+# (yuya-tagu/Autona-releases). The in-app updater reads releases from that
+# separate repo, not from this one: the split dates from when this source repo
+# was private, and installed copies still point there now that it is public.
 #
 # Setup required before this works (one-time, by a human):
 #   1. Create a PAT (fine-grained, repo = yuya-tagu/Autona-releases,

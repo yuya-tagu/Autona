@@ -6,7 +6,8 @@
 # (build_release.yml, packaging/autona.spec).
 #
 # By hand (workflow_dispatch) or a push to build/macos-headless only, never
-# on every PR: macOS runners bill at 10x for a private repository.
+# on every PR. The triggers date from when this repository was private (macOS
+# runners billed at 10x there); it is public now and they are left as they are.
 name: Build macOS headless
 
 on:

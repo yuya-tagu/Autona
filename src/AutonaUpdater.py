@@ -47,10 +47,11 @@ from .Helpers.AutonaRemoteZip import (
 from .core.SettingsManager import SettingsManager
 
 
-# Public distribution repo. The source repo (yuya-tagu/Autona) is private, so
-# the unauthenticated GitHub Releases API the updater calls below would 404 for
-# end users. Releases are published to this separate *public* repo instead, so
-# anonymous clients can read /releases/latest and download the asset.
+# Public distribution repo, separate from the source repo (yuya-tagu/Autona).
+# The split dates from when the source repo was private (the unauthenticated
+# GitHub Releases API the updater calls below would have 404ed for end users).
+# The source repo is public now, but installed copies read this repo, so
+# releases stay here: anonymous clients read /releases/latest and the asset.
 GITHUB_REPO = "yuya-tagu/Autona-releases"
 RELEASE_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"

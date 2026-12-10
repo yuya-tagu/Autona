@@ -4,8 +4,9 @@
     distribution repo (yuya-tagu/Autona-releases).
 
 .DESCRIPTION
-    The Autona source repo (yuya-tagu/Autona) is private, so the in-app updater
-    (src/AutonaUpdater.py) reads releases from a separate PUBLIC repo. This
+    The in-app updater (src/AutonaUpdater.py) reads releases from a PUBLIC repo
+    separate from the Autona source repo (yuya-tagu/Autona); the split dates
+    from when the source repo was private, and installed copies point there. This
     script uploads the locally built ZIP there as a published Release so that
     anonymous clients (the distributed exe) can fetch /releases/latest and
     download the asset.
