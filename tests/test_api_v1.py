@@ -1285,6 +1285,7 @@ def test_layouts_reads_the_shipped_tree_with_the_panel_labels(
                ("scoreboard_crewbattle", "Crew Battle"),
                ("scoreboard_simple", "Simple"),
                ("scoreboard_team", "Team"),
+               ("scoreboard_theselect", "THE SELECT"),
                ("scoreboard_topleft", "Top Left")]
     monkeypatch.setattr(LayoutCatalog, "LAYOUT_ROOT", str(
         Path(__file__).resolve().parent.parent / "layout"))

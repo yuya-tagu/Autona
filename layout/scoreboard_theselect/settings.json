@@ -1,0 +1,9 @@
+{
+  "autona": {
+    "kind": "scoreboard",
+    "contract": 1,
+    "displayName": "THE SELECT",
+    "format": "1v1 / チーム",
+    "game": "汎用（全ゲーム）"
+  }
+}

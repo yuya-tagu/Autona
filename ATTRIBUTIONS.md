@@ -66,6 +66,8 @@ Autona は [TournamentStreamHelper](https://github.com/joaorb64/TournamentStream
 | Roboto Condensed | `assets/font/RobotoCondensed.ttf` 他 | Apache 2.0 | Google |
 | Noto Sans | `layout/include/NotoSans-Regular.ttf` | SIL OFL 1.1 | The Noto Project Authors |
 | Roboto | `layout/include/Roboto-Regular.ttf` | Apache 2.0 | Google |
+| Libre Baskerville | `layout/scoreboard_theselect/fonts/LibreBaskerville-VF.ttf` | SIL OFL 1.1 | The Libre Baskerville Project Authors — https://github.com/impallari/Libre-Baskerville |
+| Noto Serif JP | `layout/scoreboard_theselect/fonts/NotoSerifJP-VF.woff2`（WOFF2 に再圧縮） | SIL OFL 1.1 | Adobe — https://github.com/notofonts/noto-cjk |
 
 ライセンス本文: [assets/font/OFL-1.1.txt](assets/font/OFL-1.1.txt)（OFL 系）/
 [assets/font/Apache-License-2.0.txt](assets/font/Apache-License-2.0.txt)（Apache 系）。

@@ -83,6 +83,8 @@ MIT ライブラリの著作権表示は各 `.min.js` ファイル先頭のヘ�
 | LINE Seed JP (LY Corporation) | SIL OFL 1.1 | [licenses/OFL-1.1.txt](licenses/OFL-1.1.txt) |
 | 源暎Mゴシック (おたもん) | SIL OFL 1.1 | 同上 |
 | Noto Sans (The Noto Project Authors) | SIL OFL 1.1 | 同上 |
+| Libre Baskerville (The Libre Baskerville Project Authors) | SIL OFL 1.1 | 同上 |
+| Noto Serif JP (Adobe) | SIL OFL 1.1 | 同上 |
 | Roboto / Roboto Condensed (Google) | Apache 2.0 | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
 
 詳細は `assets/font/README.md` および `assets/font/` 同梱のライセンス本文を参照。
