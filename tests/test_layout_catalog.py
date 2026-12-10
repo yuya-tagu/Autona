@@ -588,6 +588,8 @@ SHIPPED_BUILTINS = {
                           "1v1 / チーム", "汎用（全ゲーム）"),
     "scoreboard_team": (KIND_SCOREBOARD, "Team",
                         "1v1 / チーム", "汎用（全ゲーム）"),
+    "scoreboard_theselect": (KIND_SCOREBOARD, "THE SELECT",
+                             "1v1 / チーム", "汎用（全ゲーム）"),
     "scoreboard_topleft": (KIND_SCOREBOARD, "Top Left",
                            "1v1 / チーム", "汎用（全ゲーム）"),
     "commentators": (KIND_COMMENTARY, "標準", None, None),
@@ -629,7 +631,7 @@ def test_the_shipped_layouts_declare_their_metadata_explicitly():
 
 SHIPPED_BOARD_ORDER = ["scoreboard_Universal", "scoreboard_crewbattle",
                        "scoreboard_simple", "scoreboard_team",
-                       "scoreboard_topleft"]
+                       "scoreboard_theselect", "scoreboard_topleft"]
 
 
 def test_the_shipped_board_order_is_unchanged():

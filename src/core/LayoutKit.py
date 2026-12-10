@@ -164,8 +164,9 @@ RESERVED_DIRS = frozenset({
     "last_sets", "recent_sets", "result", "result_team", "result_team_split",
     "result_top16", "result_vertical", "result_vertical_geki",
     "scoreboard_Universal", "scoreboard_crewbattle", "scoreboard_simple",
-    "scoreboard_team", "scoreboard_topleft", "thumbnail", "thumbnail_type_b",
-    "tournament_history", "upset_factor", "winner_popup",
+    "scoreboard_team", "scoreboard_theselect", "scoreboard_topleft",
+    "thumbnail", "thumbnail_type_b", "tournament_history", "upset_factor",
+    "winner_popup",
 })
 
 # LayoutKitError.code (the v1 refusal's error.reason).

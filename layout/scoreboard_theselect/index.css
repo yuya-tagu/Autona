@@ -1,0 +1,138 @@
+/* Fonts are in this folder (no web font from the internet). Latin is Libre
+   Baskerville; Japanese is Hiragino Mincho ProN where the PC has it (it
+   cannot be redistributed) and the bundled Noto Serif JP elsewhere.
+   Licences: fonts/FONT-LICENSES.txt. */
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url("./fonts/LibreBaskerville-VF.ttf");
+  font-weight: 400 700;
+}
+
+@font-face {
+  font-family: "Noto Serif JP";
+  src: url("./fonts/NotoSerifJP-VF.woff2") format("woff2");
+  font-weight: 200 900;
+}
+
+/* The hidden attribute must win over the display rules below. */
+[hidden] { display: none !important; }
+
+:root {
+  /* The maroon of the score digits in the artwork. */
+  --ink: #3c0009;
+  --paper: #fff9e6;
+  --gold: #ffe08a;
+}
+
+html,
+body {
+  margin: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Libre Baskerville", "Hiragino Mincho ProN", "Noto Serif JP",
+    serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Hidden until the first data arrives, then eased in (index.js adds .ready). */
+.board { opacity: 0; transition: opacity 0.6s ease-out; }
+.board.ready { opacity: 1; }
+.upper { transform: translateY(-24px); transition: transform 0.6s ease-out; }
+.board.ready .upper { transform: none; }
+
+.art { position: absolute; display: block; }
+
+/* ── the artwork, at its place on the 1920x1080 canvas ───────────────── */
+#bar-left { left: 381px; top: 47px; }
+#bar-center { left: 812px; top: 48px; }
+#bar-right { left: 1110px; top: 47px; }
+#score-left { left: 277px; top: 45px; }
+#score-right { left: 1545px; top: 45px; }
+#cam-left { left: 34px; top: 848px; }
+#cam-right { left: 1550px; top: 848px; }
+#logo-reflect { left: 791px; top: 935px; }
+
+/* html has cam-none when the URL says cam=none (index.js). */
+.cam-none #cam-left,
+.cam-none #cam-right { display: none; }
+
+/* ── names ───────────────────────────────────────────────────────────── */
+.name-box {
+  position: absolute;
+  top: 51px;
+  width: 390px;
+  height: 65px;
+  display: flex;
+  align-items: center;
+}
+
+/* Each name starts at the dark end of its bar (beside the score). */
+.name-box.left { left: 401px; justify-content: flex-start; }
+.name-box.right { left: 1129px; justify-content: flex-end; }
+
+.name-line {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+  font-size: 34px;
+  color: var(--paper);
+  /* The bar runs from black to pale gold: an outline keeps the name
+     readable over all of it. */
+  -webkit-text-stroke: 5px rgba(36, 4, 6, 0.92);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+.name-box.left .name-line { transform-origin: left center; }
+.name-box.right .name-line { transform-origin: right center; }
+
+.losers {
+  font-size: 0.56em;
+  color: var(--gold);
+  letter-spacing: 0.05em;
+  /* The name's outline is too heavy for a letter this small. */
+  -webkit-text-stroke-width: 3px;
+}
+
+/* ── round (centre bar) ───────────────────────────────────────────────── */
+.round-box {
+  position: absolute;
+  left: 826px;
+  top: 51px;
+  width: 268px;
+  height: 65px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.round {
+  white-space: nowrap;
+  font-size: 28px;
+  color: var(--ink);
+  text-shadow: 0 0 6px rgba(255, 246, 214, 0.95),
+    0 0 2px rgba(255, 246, 214, 0.95);
+}
+
+/* ── score ───────────────────────────────────────────────────────────── */
+.digit.left { left: 290px; top: 59px; }
+.digit.right { left: 1551px; top: 59px; }
+
+.score-text {
+  position: absolute;
+  top: 59px;
+  width: 79px;
+  height: 59px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 50px;
+  color: var(--ink);
+}
+
+.score-text.left { left: 290px; }
+.score-text.right { left: 1551px; }

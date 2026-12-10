@@ -15,6 +15,15 @@ notices and Reserved Font Names are listed below:
     with Reserved Font Name "Noto".
     -> layout/include/NotoSans-Regular.ttf
 
+  Copyright 2012 The Libre Baskerville Project Authors
+    (https://github.com/impallari/Libre-Baskerville),
+    with Reserved Font Name "Libre Baskerville".
+    -> layout/scoreboard_theselect/fonts/LibreBaskerville-VF.ttf
+
+  Copyright 2017-2023 Adobe (http://www.adobe.com/),
+    with Reserved Font Name "Source". Noto is a trademark of Google Inc.
+    -> layout/scoreboard_theselect/fonts/NotoSerifJP-VF.woff2
+
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 -----------------------------------------------------------

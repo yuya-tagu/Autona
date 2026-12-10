@@ -1,0 +1,11 @@
+Fonts bundled in this folder and their licenses:
+
+  LibreBaskerville-VF.ttf  - SIL Open Font License 1.1
+                             (The Libre Baskerville Project Authors)
+  NotoSerifJP-VF.woff2     - SIL Open Font License 1.1 (Adobe; Noto Serif JP)
+
+Full license text and copyright notices: OFL-1.1.txt
+
+Hiragino Mincho ProN is named first for Japanese in index.css but is not
+bundled (it may not be redistributed): it is used only on a PC that has it,
+and Noto Serif JP is drawn elsewhere.
