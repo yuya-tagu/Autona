@@ -14,6 +14,7 @@ import ast
 import faulthandler
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -158,34 +159,46 @@ def test_the_exit_hook_raises_nothing_when_already_closed(tmp_path,
     fn(*args)  # no exception
 
 
-def _run_child(tmp_path, body):
+def test_a_hung_exit_writes_every_threads_stack(tmp_path):
+    # The child parks its main thread in one blocking read while the watchdog
+    # dumps. faulthandler reads every thread's frames without the GIL, so a
+    # main thread that keeps running Python (the polling loop this child once
+    # had) can change them under the dump: an access violation on a loaded
+    # machine (2 of 600 runs). The parent watches the log instead, and lets
+    # the child exit once the dump has reached its last line.
     script = (
-        "import sys, time\n"
+        "import sys\n"
         f"sys.path.insert(0, {str(PROJECT_ROOT)!r})\n"
         "from pathlib import Path\n"
         "from src.Helpers import AutonaCrashLog\n"
         "f = AutonaCrashLog.open_crash_log(Path('tsh-crash.log'))\n"
-        + body
-    )
-    return subprocess.run([sys.executable, "-I", "-c", script],
-                          cwd=tmp_path, capture_output=True, text=True,
-                          timeout=60)
-
-
-def test_a_hung_exit_writes_every_threads_stack(tmp_path):
-    result = _run_child(
-        tmp_path,
         "AutonaCrashLog.arm_exit_watchdog(f, 0.1)\n"
-        "deadline = time.monotonic() + 10.0\n"
-        "while (time.monotonic() < deadline\n"
-        "       and Path('tsh-crash.log').stat().st_size == 0):\n"
-        "    time.sleep(0.05)\n",
+        "sys.stdin.read()\n"
     )
+    log = tmp_path / "tsh-crash.log"
+    child = subprocess.Popen([sys.executable, "-I", "-c", script],
+                             cwd=tmp_path, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True)
+    try:
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline and child.poll() is None:
+            # The main thread is the oldest, so its outermost frame is the
+            # last line of the dump.
+            if (log.exists()
+                    and log.read_text().rstrip().endswith("in <module>")):
+                break
+            time.sleep(0.05)
+        # Closing stdin ends the child's read: a normal exit.
+        _, stderr = child.communicate(input="", timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.communicate()
 
-    assert result.returncode == 0, result.stderr
-    assert (tmp_path / "tsh-crash.log").exists(), result.stderr
-    text = (tmp_path / "tsh-crash.log").read_text()
-    assert "Thread" in text or "File" in text, text
+    assert child.returncode == 0, stderr
+    text = log.read_text()
+    assert "Thread" in text and "in <module>" in text, text
 
 
 def test_the_exit_hook_cancels_the_watchdog(tmp_path, registered,
