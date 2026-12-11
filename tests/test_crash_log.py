@@ -162,10 +162,12 @@ def test_the_exit_hook_raises_nothing_when_already_closed(tmp_path,
 def test_a_hung_exit_writes_every_threads_stack(tmp_path):
     # The child parks its main thread in one blocking read while the watchdog
     # dumps. faulthandler reads every thread's frames without the GIL, so a
-    # main thread that keeps running Python (the polling loop this child once
-    # had) can change them under the dump: an access violation on a loaded
-    # machine (2 of 600 runs). The parent watches the log instead, and lets
-    # the child exit once the dump has reached its last line.
+    # main thread that runs Python during the dump can free them under it:
+    # an access violation on a loaded machine (2 of 600 runs). This child
+    # once polled the log and left as soon as it was non-empty -- the
+    # "Timeout" header is written first -- so it ran its exit mid-dump.
+    # The parent watches the log instead, and lets the child exit once the
+    # dump has reached its last line.
     script = (
         "import sys\n"
         f"sys.path.insert(0, {str(PROJECT_ROOT)!r})\n"
@@ -187,6 +189,9 @@ def test_a_hung_exit_writes_every_threads_stack(tmp_path):
             # last line of the dump.
             if (log.exists()
                     and log.read_text().rstrip().endswith("in <module>")):
+                # The dump still reads the main thread's frame links after
+                # writing that line: give it time to finish.
+                time.sleep(0.5)
                 break
             time.sleep(0.05)
         # Closing stdin ends the child's read: a normal exit.
@@ -196,7 +201,9 @@ def test_a_hung_exit_writes_every_threads_stack(tmp_path):
             child.kill()
             child.communicate()
 
-    assert child.returncode == 0, stderr
+    # A fatal error leaves stderr empty: faulthandler writes it to the log.
+    assert child.returncode == 0, (
+        stderr, log.read_text() if log.exists() else "<no log>")
     text = log.read_text()
     assert "Thread" in text and "in <module>" in text, text
 
