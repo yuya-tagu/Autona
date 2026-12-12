@@ -19,8 +19,9 @@ OBS 等のブラウザソースで読み込んで使用します。
 4. アプリのプレビューと `http://127.0.0.1:5107/layout/<フォルダ名>/index.html` で確かめる（試合が無いときは URL に
    `?autonaSample=singles` / `teams` / `empty`）
 5. **OBS には、ブラウザソースの「URL」欄にこの http の URL を入れる**（幅 1920・高さ 1080）。「ローカルファイル」で選ぶと、文字は出るが
-   画像と見本のデータが出ない（キットのデザインは `autona.js` を使い、http で開いたときだけ全部動く）。BOARD のページの OBS の手順
-   （ローカルファイル）は同梱のデザイン向け
+   画像と見本のデータが出ない（キットのデザインは `autona.js` を使い、http で開いたときだけ全部動く）。ローカルファイルだと
+   ページが `out/program_state.json` を読み続けて、Autona の書き込みが失敗し更新が届かなくなることもある。BOARD のページの
+   「OBS に追加する方法」も、どのデザインでも URL（対戦形式が Team / Crew のときはボード番号つき）
 
 キットの元は `include/kit/`（指示書のひな形 `AGENTS.md.tmpl` / `CLAUDE.md.tmpl`・種類ごとのサンプル）。`CONTRACT.md` と
 `AI_PROMPT.md` は `include/overlay_contract.json` から `python scripts/gen_layout_kit.py` で作る生成物（手で直さない）。
@@ -427,8 +428,8 @@ Autonaへまだデータが届いていない場合は `実データ待機中` �
 
 保存後、BOARDタブのスコアボードデザイン一覧へ `Custom: {デザイン名}` として
 自動的に追加されます。表示されない場合は一覧横の `更新` を押してください。
-OBSではBOARDタブに表示される `index.html` をブラウザソースの
-ローカルファイルとして指定し、幅1920・高さ1080に設定します。
+OBSではBOARDタブの「OBSに追加する方法」に表示されるURLをブラウザソースの
+「URL」欄に指定し、幅1920・高さ1080に設定します。
 
 Autonaを起動した状態で選手名やスコアを変更し、Designerの実データ表示と
 OBSの両方へ反映されることを確認してください。

@@ -12,20 +12,15 @@ import {
 import i18n from "../i18n/config";
 import {showSnackbar} from "../ScoreboardPage/Feedback";
 import {copyText} from "../PanelShell/clipboard";
+import {BattleFormat} from "../PanelShell/useBattleFormat";
+import {overlayObsUrl} from "../CommentaryPage/DesignPane";
+import {LayoutEntry} from "../CommentaryPage/SideCards";
 
 // The Board page's cards beside the colours (ADR-005 S4s): opening the Designer
-// and how to add the scoreboard and the winner popup to OBS, as local files (the
-// Qt panel's groups).
-
-// GET /api/v1/layouts/selected/board/obs-path. `design` is the file of the design
-// `designId`, the one selected when the server answered; both null without one.
-export interface BoardFiles {
-    designId: string | null;
-    design: string | null;
-    winnerPopup: string;
-}
-
-export type BoardFile = "design" | "winnerPopup";
+// and how to add the scoreboard to OBS (the winner popup is the Effects
+// page's). OBS gets the http URL: as a local file the page polls
+// out/program_state.json every 64 ms, and OBS holding it open made the app's
+// atomic replace fail (updates stopped reaching OBS).
 
 // Exactly what the desktop's view keeps to itself and opens its Designer window
 // for, rather than handing it to the default browser
@@ -62,28 +57,21 @@ export function DesignerCard() {
     );
 }
 
-// A path with its copy and "show in Explorer". The field selects itself on
-// focus: on a page that may not copy, the operator copies from it by hand.
-function FileRow({label, path, target, reveal, revealing}: {
-    label: string;
-    path: string | null;
-    target: BoardFile;
-    reveal: (target: BoardFile) => void;
-    revealing: boolean;
-}) {
+// An address to put in OBS's "URL" field, with its copy. Selects itself on
+// focus.
+export function UrlRow({label, url}: {label: string; url: string | null}) {
     const copy = async () => {
-        if (path && await copyText(path)) {
+        if (url && await copyText(url)) {
             showSnackbar(i18n.t("commentary_obs_copied"), "success");
         } else {
             showSnackbar(i18n.t("commentary_obs_copy_failed"), "error");
         }
     };
-
     return (
         <Stack spacing={1}>
             <TextField
                 size="small"
-                value={path ?? ""}
+                value={url ?? ""}
                 slotProps={{htmlInput: {readOnly: true, "aria-label": label}}}
                 onFocus={(event) => event.target.select()}
                 fullWidth
@@ -92,35 +80,26 @@ function FileRow({label, path, target, reveal, revealing}: {
                 <Button
                     variant="contained"
                     size="small"
-                    disabled={!path}
+                    disabled={!url}
                     onClick={copy}
                     aria-label={`${label}: ${i18n.t("commentary_obs_copy")}`}
                 >
                     {i18n.t("commentary_obs_copy")}
-                </Button>
-                <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={!path || revealing}
-                    onClick={() => reveal(target)}
-                    aria-label={`${label}: ${i18n.t("board_obs_reveal")}`}
-                >
-                    {i18n.t("board_obs_reveal")}
                 </Button>
             </Stack>
         </Stack>
     );
 }
 
-export function ObsFilesCard({files, notice, reveal, revealing}: {
-    files: Pick<BoardFiles, "design" | "winnerPopup"> | null;
-    // Why there are no paths: another computer without the token.
-    notice: string | null;
-    reveal: (target: BoardFile) => void;
-    // A window is on its way: another press would open another.
-    revealing: boolean;
+export function ObsFilesCard({design, format}: {
+    // The design shown: its URL is what OBS gets (null: none installed).
+    design: LayoutEntry | null;
+    // The battle format in force (null: not read): team and crew are other
+    // boards, so their URL carries ?scoreboardNumber= and the card says so.
+    format: BattleFormat | null;
 }) {
     const title = i18n.t("board_obs_title");
+    const board = format && format.board > 1 ? format.board : undefined;
     return (
         <Card variant="outlined" component="section" aria-label={title}>
             <CardContent>
@@ -133,33 +112,17 @@ export function ObsFilesCard({files, notice, reveal, revealing}: {
                             {`${step}. ${i18n.t(`board_obs_step_${step}`)}`}
                         </Typography>
                     ))}
-                    <Typography variant="body2" color="text.secondary">
-                        {i18n.t("board_obs_http_note")}
-                    </Typography>
-                    {notice && <Alert severity="info">{notice}</Alert>}
-                    <FileRow
-                        label={i18n.t("board_obs_design_path")}
-                        path={files?.design ?? null}
-                        target="design"
-                        reveal={reveal}
-                        revealing={revealing}
+                    <UrlRow
+                        label={i18n.t("board_obs_design_url")}
+                        url={design ? overlayObsUrl(design, board) : null}
                     />
-                    <Typography variant="body2">
-                        {i18n.t("board_obs_popup_title")}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                        {i18n.t("board_obs_popup_hint")}
-                    </Typography>
-                    <FileRow
-                        label={i18n.t("board_obs_popup_path")}
-                        path={files?.winnerPopup ?? null}
-                        target="winnerPopup"
-                        reveal={reveal}
-                        revealing={revealing}
-                    />
-                    <Typography variant="body2" color="text.secondary">
-                        {i18n.t("board_obs_note")}
-                    </Typography>
+                    {format && board && (
+                        <Alert severity="info">
+                            {i18n.t(format.format === "crew"
+                                ? "board_obs_format_crew"
+                                : "board_obs_format_team")}
+                        </Alert>
+                    )}
                 </Stack>
             </CardContent>
         </Card>

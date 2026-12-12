@@ -624,6 +624,7 @@ def test_anything_the_catalog_does_not_list_is_not_opened(
 
 CREATE = "/api/v1/layouts:create"
 REVEAL = "/api/v1/layouts:reveal"
+REVEAL_ROOT = "/api/v1/layouts/folder:reveal"
 
 
 def _prompt(kind):
@@ -777,6 +778,36 @@ def test_a_reveal_names_a_listed_id(api):
     assert api.started == []
 
 
+def test_the_layout_folder_itself_is_opened_in_explorer(root, started):
+    assert LayoutCatalog.RevealRoot(root=root)
+
+    explorer = os.path.join(r"C:\Windows", "explorer.exe")
+    assert started == [f'"{explorer}" "{os.path.normpath(root)}"']
+
+
+def test_a_missing_layout_folder_is_not_opened(tmp_path, started):
+    assert LayoutCatalog.RevealRoot(root=tmp_path / "none") is False
+    assert started == []
+
+
+def test_the_layout_folder_is_revealed_through_v1(api):
+    shown = api.post(REVEAL_ROOT, json={}, headers=api.shell)
+
+    assert shown.status_code == 200
+    assert shown.headers["Cache-Control"] == "no-store"
+    explorer = os.path.join(r"C:\Windows", "explorer.exe")
+    assert api.started == [f'"{explorer}" "{os.path.normpath(api.root)}"']
+
+
+def test_a_missing_layout_folder_answers_404_through_v1(api):
+    import shutil
+    shutil.rmtree(api.root)
+    missing = api.post(REVEAL_ROOT, json={}, headers=api.shell)
+
+    assert missing.status_code == 404
+    assert api.started == []
+
+
 def _requests(api):
     return [
         lambda headers: api.post(CREATE, json={"kind": "scoreboard",
@@ -785,6 +816,7 @@ def _requests(api):
         lambda headers: api.get(_prompt("scoreboard"), headers=headers),
         lambda headers: api.post(REVEAL, json={"id": "scoreboard_mine"},
                                  headers=headers),
+        lambda headers: api.post(REVEAL_ROOT, json={}, headers=headers),
     ]
 
 

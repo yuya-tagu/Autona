@@ -4,10 +4,10 @@ import {keepLocal, serverUrl} from "./server";
 // The Board panel in React (ADR-005 S4s): /web/board on the headless app keeps
 // the chosen design through PUT /api/v1/layouts/selected/board, previews it from
 // /layout/<design>/<entry> with the winner popup optionally on top, and gives
-// the OBS files' paths. "Show in Explorer" is taken off the wire before the
-// server: this PC's request would really open a window (the unknown target's
-// refusal starts nothing, and goes to the server). Checked through text, the DOM
-// and the API, never screenshots.
+// the design's http URL for OBS (never a local file path). "Show in Explorer"
+// is taken off the wire before the server: this PC's request would really open
+// a window (the unknown target's refusal starts nothing, and goes to the
+// server). Checked through text, the DOM and the API, never screenshots.
 
 const SELECTED = "/api/v1/layouts/selected/board";
 const REVEAL = `${SELECTED}:reveal`;
@@ -55,7 +55,7 @@ test.afterEach(async ({request}) => {
     expect(pageErrors, "uncaught page errors").toEqual([]);
 });
 
-test("the page opens on the kept design, its metadata and its OBS paths", async ({page}) => {
+test("the page opens on the kept design, its metadata and its OBS URL", async ({page}) => {
     await page.goto(serverUrl("/web/board"));
 
     await expect(page).toHaveTitle("Autona Scoreboard Settings");
@@ -65,12 +65,11 @@ test("the page opens on the kept design, its metadata and its OBS paths", async 
     await expect(page.getByText("Format: クルーバトル")).toBeVisible();
     await expect(page.getByText("Game: スマブラSP（ストック制）")).toBeVisible();
 
-    // Absolute, with this machine's separators: what OBS is told to read.
-    const design = page.getByRole("textbox", {name: "Scoreboard path"});
-    await expect(design).toHaveValue(/[\\/]layout[\\/]scoreboard_crewbattle[\\/]index\.html$/);
+    // An http URL: what OBS is told to open (the format in force is singles).
+    const design = page.getByRole("textbox", {name: "Scoreboard URL"});
+    await expect(design).toHaveValue(
+        /^http:\/\/127\.0\.0\.1:\d+\/layout\/scoreboard_crewbattle\/index\.html$/);
     await expect(design).toHaveAttribute("readonly");
-    await expect(page.getByRole("textbox", {name: "Winner popup path"}))
-        .toHaveValue(/[\\/]layout[\\/]winner_popup[\\/]index\.html$/);
 
     // The preview is the overlay, on the picture.
     await expect(page.frameLocator('iframe[title="Preview"]').locator("body"))
@@ -84,7 +83,7 @@ test("the page opens on the kept design, its metadata and its OBS paths", async 
         (frame) => getComputedStyle(frame).pointerEvents)).toBe("none");
 });
 
-test("the choice is kept, and the paths follow it", async ({page, request}) => {
+test("the choice is kept, and the URL follows it", async ({page, request}) => {
     await page.goto(serverUrl("/web/board"));
     await expect(designSelect(page)).toHaveText("Crew Battle");
 
@@ -93,8 +92,8 @@ test("the choice is kept, and the paths follow it", async ({page, request}) => {
     await expect.poll(() => selectedId(request)).toBe("scoreboard_simple");
     await expect(preview(page)).toHaveAttribute(
         "src", /\/layout\/scoreboard_simple\/index\.html$/);
-    await expect(page.getByRole("textbox", {name: "Scoreboard path"}))
-        .toHaveValue(/[\\/]scoreboard_simple[\\/]index\.html$/);
+    await expect(page.getByRole("textbox", {name: "Scoreboard URL"}))
+        .toHaveValue(/^http:\/\/.*\/layout\/scoreboard_simple\/index\.html$/);
 
     // A reload shows the kept one.
     await page.reload();
@@ -157,25 +156,15 @@ test("the winner popup lies on the preview and stays the page's own", async ({pa
     expect(state).not.toContain("preview=");
 });
 
-test("show in Explorer names a target, and the page says what came of it", async ({page}) => {
-    const asked: unknown[] = [];
-    let answer = {status: 200, json: {ok: true} as object};
-    await page.route(serverUrl(REVEAL), async (route) => {
-        asked.push(route.request().postDataJSON());
-        await route.fulfill(answer);
-    });
+test("the OBS card has no Explorer button and asks for no file path", async ({page}) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(new URL(request.url()).pathname));
     await page.goto(serverUrl("/web/board"));
+    await expect(page.getByRole("textbox", {name: "Scoreboard URL"})).toBeVisible();
 
-    await page.getByRole("button", {name: "Scoreboard path: Show in Explorer"}).click();
-    await expect.poll(() => asked.length).toBe(1);
-    expect(asked[0]).toEqual({target: "design", designId: DEFAULT});
-
-    answer = {status: 403, json: {ok: false, error: {code: "FORBIDDEN", message: "no"}}};
-    await page.getByRole("button", {name: "Winner popup path: Show in Explorer"}).click();
-    await expect.poll(() => asked.length).toBe(2);
-    expect(asked[1]).toEqual({target: "winnerPopup"});
-    await expect(page.getByText("Explorer can only be opened from the PC running Autona"))
-        .toBeVisible();
+    await expect(page.getByRole("button", {name: /Show in Explorer/})).toHaveCount(0);
+    expect(asked.some((path) => path.endsWith("/obs-path") || path.endsWith(":reveal")))
+        .toBe(false);
 });
 
 test("the server refuses a target it does not know, starting nothing", async ({request}) => {
@@ -201,8 +190,8 @@ test("a Designer project is listed and previewed, with the shared runtime", asyn
     await expect.poll(() => selectedId(request)).toBe("custom/e2e_design");
     await expect(preview(page)).toHaveAttribute(
         "src", /\/layout\/custom\/e2e_design\/index\.html$/);
-    await expect(page.getByRole("textbox", {name: "Scoreboard path"}))
-        .toHaveValue(/[\\/]custom[\\/]e2e_design[\\/]index\.html$/);
+    await expect(page.getByRole("textbox", {name: "Scoreboard URL"}))
+        .toHaveValue(/^http:\/\/.*\/layout\/custom\/e2e_design\/index\.html$/);
     // The runtime ran in the frame and read the project: its colour, no error.
     const shown = page.frameLocator('iframe[title="Preview"]');
     await expect(shown.locator("#scoreboard-composer"))

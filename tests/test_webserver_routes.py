@@ -225,6 +225,7 @@ EXPECTED_API_V1_ROUTES = [
     # The layout kit (ADR-008 L2): make a design, open its folder (SHELL).
     ('/api/v1/layouts:create', 'api_v1.create_layout', 'OPTIONS,POST'),
     ('/api/v1/layouts:reveal', 'api_v1.reveal_layout_folder', 'OPTIONS,POST'),
+    ('/api/v1/layouts/folder:reveal', 'api_v1.reveal_layouts_folder', 'OPTIONS,POST'),
     ('/api/v1/match-names', 'api_v1.get_match_names', 'GET,HEAD,OPTIONS'),
     ('/api/v1/match-names/candidates', 'api_v1.get_match_name_candidates', 'GET,HEAD,OPTIONS'),
     ('/api/v1/players', 'api_v1.get_players', 'GET,HEAD,OPTIONS'),
@@ -798,7 +799,7 @@ def test_the_classification_follows_the_rules():
              # The layout kit (ADR-008 L2): a new folder in layout/ (the
              # overlays' origin), its AI text and a window on this PC.
              "api_v1.create_layout", "api_v1.get_layout_ai_prompt",
-             "api_v1.reveal_layout_folder"}
+             "api_v1.reveal_layout_folder", "api_v1.reveal_layouts_folder"}
     for _rule, endpoint, methods in EXPECTED_API_V1_ROUTES:
         expected = WebAccess.READ if "GET" in methods.split(",") else WebAccess.WRITE
         if endpoint in playerDatabase:
@@ -896,7 +897,7 @@ def test_the_classification_follows_the_rules():
                for k in WebAccess.EVENT_ACCESS.values()) == 26
     assert sum(access[e] == WebAccess.WRITE
                for _r, e, _m in EXPECTED_API_V1_ROUTES) == 76
-    assert len(EXPECTED_API_V1_ROUTES) == 166
+    assert len(EXPECTED_API_V1_ROUTES) == 167
 
 
 def test_an_unknown_endpoint_or_event_is_guarded():

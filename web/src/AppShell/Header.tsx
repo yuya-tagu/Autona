@@ -28,6 +28,7 @@ import {apiDelete, apiErrorStatus, apiPost, apiPut} from "../api";
 import socketConnection from "../websocketConnection";
 import {WRITE_OPTIONS, WRITE_TIMEOUT_MS, getWithRetry} from "../PanelShell/requests";
 import {useAppStatus} from "../PanelShell/useAppStatus";
+import {BattleFormat} from "../PanelShell/useBattleFormat";
 import {
     BUSY_STATUSES,
     GameEntry,
@@ -563,11 +564,6 @@ function ModsControl({codename, value, report}: {
 }
 
 // ── the battle format ───────────────────────────────────────────────────
-
-interface BattleFormat {
-    format: string;
-    board: number;
-}
 
 // The format chosen here: shown until the read after its answer (or a
 // newer read, a notice's) says which is in force -- at most WRITE_TIMEOUT_MS

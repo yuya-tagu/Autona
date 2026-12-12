@@ -623,34 +623,9 @@ test("the sample switch is for a layout on autona.js and loads the sample", asyn
         `${PREVIEW}/layout/scoreboard_simple/index.html?autonaSample=empty`);
 });
 
-test("the OBS URL is copied over http, with the board", async () => {
-    const writeText = jest.fn(async () => undefined);
-    Object.defineProperty(navigator, "clipboard", {
-        value: {writeText}, configurable: true});
-    const {rerender} = render(<Pane obsBoards={[1, 2, 3]}/>);
-    await settle();
-
-    fireEvent.click(screen.getByRole("button",
-                                     {name: i18n.t("layout_obs_url_copy")}));
-    fireEvent.click(screen.getByRole("menuitem", {name: "Board 2"}));
-    expect(writeText).toHaveBeenLastCalledWith(
-        `http://127.0.0.1:${BACKEND_PORT}/layout/scoreboard_simple/index.html?scoreboardNumber=2`);
-
-    rerender(<Pane obsBoards={[]} design={PLAIN}/>);
-    await settle();
-    fireEvent.click(screen.getByRole("button",
-                                     {name: i18n.t("layout_obs_url_copy")}));
-    expect(writeText).toHaveBeenLastCalledWith(
-        `http://127.0.0.1:${BACKEND_PORT}/layout/scoreboard_plain/index.html`);
-    await settle();
-    delete navigator.clipboard;
-});
-
-test("no OBS URL nor reload button unless asked for", async () => {
+test("no reload button unless asked for", async () => {
     render(<Pane/>);
     await settle();
-    expect(screen.queryByRole("button", {name: i18n.t("layout_obs_url_copy")}))
-        .toBeNull();
     expect(screen.queryByRole("button", {name: i18n.t("layout_reload")}))
         .toBeNull();
 });

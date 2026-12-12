@@ -512,7 +512,11 @@ Help & Settings メニュー。
 - ライブプレビュー（OBS と同じページの iframe。ゲーム画面の絵の上に重ね、勝者ポップアップ WINNER / CHAMPION も重ねられる）
 - 機能別カラー（`FeatureColorCard`、feature `board`）
 - Designer 起動ボタン（デスクトップではホストが Designer のウィンドウを開く）
-- OBS に指定するファイルのパスのコピーと、エクスプローラで開く（この PC からのみ）
+- OBS の手順と URL（スコアボードの URL。対戦形式が Team / Crew のときは `?scoreboardNumber=2` / `3` 付き）のコピー。OBS には http の URL を入れる（ローカルファイルは使わない）
+
+### Effects パネル
+[web/src/EffectsPage/](../../web/src/EffectsPage/)（`/web/effects`）。
+- 勝者ポップアップ（WINNER / CHAMPION）を OBS に追加する手順と URL のコピー（対戦形式に連動。Team / Crew は `?scoreboardNumber=` 付き）
 
 ### Designer
 [web/src/ScoreboardDesigner/](../../web/src/ScoreboardDesigner/)・[src/AutonaDesignerWindow.py](../../src/AutonaDesignerWindow.py)・[src/AutonaDesignerService.py](../../src/AutonaDesignerService.py)。

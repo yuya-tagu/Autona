@@ -92,11 +92,20 @@ NAVIGATION = [
 # worker was there ("requires": "archive", the AppShell asked
 # /api/v1/archive/status) until A7, when its page began to install the
 # worker: it always shows, and no item requires anything.
-# "plugins" is the plugins page (ADR-009 D4): always shown, last in Data.
+# "plugins" is the plugins page (ADR-009 D4): always shown.
+# "effects" is the effects page (the winner popup): last in Display.
 ADDED_ITEMS = {
-    3: [("archive", "scissors.svg", "app_archive", None),
-        ("plugins", "list.svg", "app_plugins", None)],
+    2: [("effects", "eye.svg", "app_effects", None)],
 }
+
+# The sections added after the frozen copy's, in order: archive and plugins
+# were split off Data into their own "Plugins" category. Their headings are
+# i18next's alone (no Qt words).
+ADDED_SECTIONS = [
+    ("app_plugins_category", [
+        ("archive", "scissors.svg", "app_archive", None),
+        ("plugins", "list.svg", "app_plugins", None)]),
+]
 
 # What the deleted Qt frame showed for its words, frozen from
 # src/i18n/Autona_{en,ja}.ts before ADR-005 S-final SF-7 took them out:
@@ -176,14 +185,19 @@ def test_the_frozen_words_are_every_shared_one():
 
 
 def test_the_navigation_is_the_qt_sidebars():
-    # The frozen copy's items, in its order, then the ones added since.
+    # The frozen copy's items, in its order, then the ones added since; then
+    # the sections added since.
     table = _nav_table()
     assert [[(item["panel"], item["icon"]) for item in section["items"]]
             for section in table] == [
         [(key, icon) for key, icon, _label in items]
         + [(key, icon) for key, icon, _label, _requires
            in ADDED_ITEMS.get(index, [])]
-        for index, (_heading, items) in enumerate(NAVIGATION)]
+        for index, (_heading, items) in enumerate(NAVIGATION)] + [
+        [(key, icon) for key, icon, _label, _requires in items]
+        for _heading, items in ADDED_SECTIONS]
+    assert [section["heading"] for section in table[len(NAVIGATION):]] == [
+        heading for heading, _items in ADDED_SECTIONS]
     added = {(item["panel"], item["icon"], item["label"],
               item.get("requires"))
              for section in table for item in section["items"]
@@ -191,14 +205,17 @@ def test_the_navigation_is_the_qt_sidebars():
                  key for _heading, items in NAVIGATION
                  for key, _icon, _label in items}}
     assert added == {item for items in ADDED_ITEMS.values()
-                     for item in items}
+                     for item in items} | {
+        item for _heading, items in ADDED_SECTIONS for item in items}
 
 
 @pytest.mark.parametrize("language", ["en", "ja"])
 def test_the_navigations_words_are_the_qt_sidebars(language):
     qt = NAVIGATION
     table = _nav_table()
-    assert len(table) == len(qt)
+    # The first len(qt) sections are the Qt sidebar's; the rest are
+    # ADDED_SECTIONS (checked by the test above).
+    assert len(table) == len(qt) + len(ADDED_SECTIONS)
     words = _locale(language)
     translations = _qt_translations(language)
     for section, (heading, items) in zip(table, qt):

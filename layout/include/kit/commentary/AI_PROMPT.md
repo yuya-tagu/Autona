@@ -122,7 +122,7 @@ if (view.tournament.themeColor) {
   試合が無いときは URL の後ろに `?autonaSample=singles`（1on1）・`?autonaSample=teams`（団体戦）・`?autonaSample=empty`（空）を付けると見本のデータで描ける。
   BOARD は `?scoreboardNumber=2` で団体戦、`?scoreboardNumber=3` でクルーバトルのボード
 - **OBS には、ブラウザソースの「URL」欄に上の http の URL を入れる**（「ローカルファイル」にチェックを入れてファイルを選ぶ方法では、文字は出るが画像と見本のデータが出ない）。幅 1920・高さ 1080。
-  BOARD はプレビューの上の「OBS 用 URL をコピー」でボード番号つきの URL を取れる
+  BOARD は Autona の「スコアボード設定」の「OBS に追加する方法」の URL 欄でコピーできる（対戦形式が Team / Crew のときは `?scoreboardNumber=` 付きの URL になる）
 - `autona.js` は http で開いたときだけ全部動く（ファイルをダブルクリックして file:// で開くと、文字は出るが画像と見本のデータが出ない）
 
 **完成の条件**: (1) Autona のプレビューに表示され、プレビューの上の確認の欄のエラーが 0 件（「エラーはありません」と出る）、

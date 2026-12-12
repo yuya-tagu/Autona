@@ -3,7 +3,6 @@ import {flushSync} from "react-dom";
 import {
     Box,
     Button,
-    Menu,
     MenuItem,
     Stack,
     TextField,
@@ -12,8 +11,6 @@ import {
 import i18n from "../i18n/config";
 import {BACKEND_PORT, BASE_URL} from "../env";
 import {getWithRetry} from "../PanelShell/requests";
-import {copyText} from "../PanelShell/clipboard";
-import {showSnackbar} from "../ScoreboardPage/Feedback";
 import socketConnection from "../websocketConnection";
 import {LayoutEntry, OBS_HOST, UnlistedFolder} from "./SideCards";
 import {
@@ -381,47 +378,6 @@ function useShownDocument(documentKey: string | null): string | null {
     return documentKey === null ? null : `${documentKey}@${current.serial}`;
 }
 
-// "Copy the OBS URL": the design's, or one board's of `boards` (a menu).
-function ObsUrlButton({design, boards}: {
-    design: LayoutEntry;
-    boards: number[];
-}) {
-    const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
-    const label = i18n.t("layout_obs_url_copy");
-    // In the click itself: the clipboard takes a write only while the click's
-    // activation lasts.
-    const copy = (board?: number) => {
-        setAnchor(null);
-        copyText(overlayObsUrl(design, board)).then((copied) => showSnackbar(
-            i18n.t(copied ? "layout_obs_url_copied"
-                          : "commentary_obs_copy_failed"),
-            copied ? "success" : "error"));
-    };
-    if (boards.length === 0) {
-        return (
-            <Button variant="outlined" size="small" onClick={() => copy()}>
-                {label}
-            </Button>
-        );
-    }
-    return (
-        <>
-            <Button variant="outlined" size="small" aria-haspopup="menu"
-                    onClick={(event) => setAnchor(event.currentTarget)}>
-                {label}
-            </Button>
-            <Menu anchorEl={anchor} open={anchor !== null}
-                  onClose={() => setAnchor(null)}>
-                {boards.map((board) => (
-                    <MenuItem key={board} onClick={() => copy(board)}>
-                        {i18n.t("layout_obs_url_board", {board})}
-                    </MenuItem>
-                ))}
-            </Menu>
-        </>
-    );
-}
-
 export interface RenderPayload {
     // What autona.js hands the template's Autona.onRender.
     payload: unknown;
@@ -431,7 +387,7 @@ export interface RenderPayload {
 
 export default function DesignPane({
     designs, design, onSelect, label, empty, actions, controls, background,
-    overlay, reloadKey, fit = false, unlisted, onReload, obsBoards,
+    overlay, reloadKey, fit = false, unlisted, onReload,
     renderPayload, size, selectable = true, frameMaxWidth,
 }: {
     designs: LayoutEntry[];
@@ -465,9 +421,6 @@ export default function DesignPane({
     // Given: a reload button, which calls it (the page reads the catalog
     // again) and loads the frames again.
     onReload?: () => void;
-    // Given: a button that copies the design's http URL for OBS -- one
-    // board's of these (a menu), or the design's alone when empty.
-    obsBoards?: number[];
     // Given (null while there is none yet): the design is a template on
     // template contract 2, drawn with this payload (see the top). No sample
     // select; the design is expected to say it is ready.
@@ -680,7 +633,7 @@ export default function DesignPane({
             {actions}
             {unlisted && <UnlistedDesigns folders={unlisted}/>}
             {controls}
-            {design && (onAutona || onReload || obsBoards) && (
+            {design && (onAutona || onReload) && (
                 <Stack direction="row" spacing={1} alignItems="center"
                        flexWrap="wrap" useFlexGap>
                     {onAutona && (
@@ -707,9 +660,6 @@ export default function DesignPane({
                         <Button variant="outlined" size="small" onClick={reload}>
                             {i18n.t("layout_reload")}
                         </Button>
-                    )}
-                    {obsBoards && (
-                        <ObsUrlButton design={design} boards={obsBoards}/>
                     )}
                 </Stack>
             )}

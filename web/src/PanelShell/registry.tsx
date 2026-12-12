@@ -6,6 +6,7 @@ import EventPage from "../EventPage";
 import Top8Page from "../Top8Page";
 import StatsPage from "../StatsPage";
 import StatsPreviewPage from "../StatsPreviewPage";
+import EffectsPage from "../EffectsPage";
 import PlayerBrowserPage from "../PlayerBrowserPage";
 import ThumbnailPage from "../ThumbnailPage";
 import ResultPage from "../ResultPage";
@@ -26,7 +27,7 @@ import PluginsPage from "../PluginsPage";
 // is the empty page that checks the shell itself (ADR-005 S4a);
 // "commentary" the caster line-up (S4b); "stream" 配信設定 (S4e); "event"
 // 大会情報 (S4g); "top8" Top 8 表示設定 (S4i); "stats" 統計情報 and the
-// tournament's match list (S4k); "statsPreview" 統計情報表示設定 (S4l);
+// tournament's match list (S4k); "statsPreview" 統計情報表示設定 (S4l); "effects" 演出設定 (the winner popup);
 // "playerBrowser" 選手リスト (S4n); "thumbnail" サムネイル (S4p); "result"
 // 大会リザルト (S4r); "board" スコアボード設定 (S4s); "scoreboard" スコアボード入力
 // (S4aa); "settings" 設定 (S4af: the Help & Settings menu's, not a sidebar
@@ -42,6 +43,7 @@ export const PANELS: Record<string, React.ComponentType> = {
     "top8": Top8Page,
     "stats": StatsPage,
     "statsPreview": StatsPreviewPage,
+    "effects": EffectsPage,
     "playerBrowser": PlayerBrowserPage,
     "thumbnail": ThumbnailPage,
     "result": ResultPage,
