@@ -2572,6 +2572,48 @@ test("the desktop's request opens that board's set selection, after reading the 
     expect(setsDialog()).toBeNull();
 });
 
+// The owner's report: loading LF, then LQF, then WF showed LF, then LQF --
+// the round of the set loaded before. With the round field focused as the
+// desktop's request opens the dialog, the dialog gives the focus back to it
+// as it closes, and the focused field held the loaded round back.
+test("a set loaded from the desktop's request shows its round in the focused round field",
+     async () => {
+    const row = (id, round, p1, p2) => ({
+        id, stream: "", station: "", phase: "Top 8", pool: "", round,
+        p1: {name: p1, members: [p1]}, p2: {name: p2, members: [p2]}});
+    const rows = [row(1, "Losers Final", "LF1", "LF2"),
+                  row(2, "Losers Quarter Final", "LQF1", "LQF2"),
+                  row(3, "Winners Final", "WF1", "WF2")];
+    server.sets = listOf(rows, FETCHED);
+    selectionState();
+    await renderPage(true);
+    const roundField = () => screen.getByRole("combobox",
+                                              {name: i18n.t("score_match")});
+    act(() => {
+        roundField().focus();
+    });
+    await settle();
+
+    for (const loaded of rows) {
+        await askForSets(1);
+        fireEvent.doubleClick(rowWith(setsDialog(), loaded.p1.name));
+        await settle(1000);
+        expect(setsDialog()).toBeNull();
+        expect(document.activeElement).toBe(roundField());
+        // What core wrote for the set (held), told by its notice.
+        server.pending[1] = {held: true, dirty: true, board: board({
+            match: loaded.round, phase: loaded.phase,
+            players: [[slot({name: loaded.p1.name})],
+                      [slot({name: loaded.p2.name})]]})};
+        await notify("scoreboard_pending", {board: 1, dirty: true});
+
+        expect(roundField()).toHaveValue(loaded.round);
+    }
+    expect(loads()).toEqual(rows.map((loaded) => ({setId: loaded.id})));
+    // Nothing typed: the round is never written by the page.
+    expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([]);
+});
+
 test("the desktop's request made before the page is drawn opens once it is",
      async () => {
     selectionState();

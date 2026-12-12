@@ -4,9 +4,11 @@ import React from "react";
 // it (ADR-005 S4a) -- the Qt panels' input rules, as one hook for every
 // React panel:
 //
-// - The field shows `value` (the state), except while it has focus: then a
-//   state update does not overwrite what is being typed. Once it loses
-//   focus it shows the state again.
+// - The field shows `value` (the state), except while it has focus and has
+//   been typed into since it got it (a suggestion taken counts): then a
+//   state update does not overwrite what is being typed. Once it loses focus
+//   it shows the state again. A focused field not typed into -- the focus a
+//   closing dialog gives back to it -- shows the state as it changes.
 // - Another writer's value wins over the typing in progress (S4b review;
 //   the Qt panels' HeldBackText rule): when the field's value is written
 //   elsewhere while it has focus, what was typed and not yet sent is
@@ -46,8 +48,8 @@ import React from "react";
 // `options.wins` (S4e, the stream title) replaces the "another writer wins"
 // rule with the field's own: each send of typing first asks
 // wins(typed, shown, current) -- `shown` what the field last showed in step
-// with the state (rendered while not focused, equal to the state while
-// focused, or sent), `current` the state now. A change of the state alone
+// with the state (rendered while not focused or not typed into, equal to the
+// state while focused, or sent), `current` the state now. A change of the state alone
 // does not drop the typing: the rule decides. Once it refuses typing that
 // is not the state's, the field sends nothing more while it has focus
 // (shown, not sent, like typing another writer overtook), and leaving it
@@ -93,6 +95,9 @@ export function useStateField(
     const focused = React.useRef(false);
     const composing = React.useRef(false);
     const edited = React.useRef(false);       // typed since the last send
+    // Typed into (or a suggestion taken) since it got the focus: until it is
+    // left, the state does not overwrite it.
+    const typed = React.useRef(false);
     const sent = React.useRef<string | null>(null);  // awaiting its echo
     // What the field last showed in step with the state (options.wins).
     const shown = React.useRef(value);
@@ -132,7 +137,8 @@ export function useStateField(
         }
         sent.current = null;
         shown.current = state.current;
-        if (!focused.current) {
+        // A focused field not typed into shows the state, as on any change.
+        if (!focused.current || !typed.current) {
             show(state.current);
         }
     }, [show]);
@@ -212,6 +218,19 @@ export function useStateField(
         state.current = value;
         const echo = pending.current.shift() !== undefined;
         if (focused.current) {
+            // Focused but not typed into (the focus a closing dialog gave
+            // back, say): the state is shown, as when not focused. Nothing
+            // of a typing is left to send (a composition that ended after
+            // the field was left, and a timer it started, included).
+            if (!typed.current) {
+                cancelTimer();
+                edited.current = false;
+                held.current = false;
+                sent.current = null;
+                shown.current = value;
+                show(value);
+                return;
+            }
             // Being typed into: not overwritten. Our own echo is noted.
             if (value === sent.current) {
                 sent.current = null;
@@ -249,6 +268,7 @@ export function useStateField(
     const onChange = (event: React.ChangeEvent<TextElement>) => {
         show(event.target.value);
         edited.current = true;
+        typed.current = true;
         const native = event.nativeEvent as InputEvent | undefined;
         if (composing.current || native?.isComposing) {
             cancelTimer();
@@ -259,6 +279,7 @@ export function useStateField(
 
     const onCompositionStart = () => {
         composing.current = true;
+        typed.current = true;
         cancelTimer();
     };
 
@@ -268,16 +289,19 @@ export function useStateField(
         if (typeof target.value === "string") {
             show(target.value);
             edited.current = true;
+            typed.current = true;
         }
         schedule();
     };
 
     const onFocus = () => {
         focused.current = true;
+        typed.current = false;
     };
 
     const onBlur = () => {
         focused.current = false;
+        typed.current = false;
         composing.current = false;
         commit(true);
         if (sent.current === null) {
@@ -289,6 +313,7 @@ export function useStateField(
     const pick = (next: string) => {
         show(next);
         edited.current = true;
+        typed.current = true;
         commit();
     };
 
@@ -296,6 +321,7 @@ export function useStateField(
         cancelTimer();
         edited.current = false;
         held.current = false;
+        typed.current = true;
         show(next);
         shown.current = next;
         awaitEcho(next, request);
