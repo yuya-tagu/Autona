@@ -31,6 +31,11 @@ import PluginDetailView from "./PluginDetailView";
 import DevSection from "./DevSection";
 import InstallSection, {useInstallFlow} from "./InstallSection";
 import PluginBrowse from "./PluginBrowse";
+import {
+    bumpPluginList,
+    setPluginSelection,
+    usePluginSelection,
+} from "./pluginSelection";
 
 // The generic page "Plugins" (ADR-009 D4): the list of what is installed and,
 // for the one chosen, its settings, jobs, runs, logs and artifacts. The list
@@ -43,7 +48,10 @@ function PluginsContent({api}: {api: PluginsApi}) {
     const shell = access === "shell";
     const [list, setList] = React.useState<PluginListItem[] | null>(null);
     const [failed, setFailed] = React.useState(false);
-    const [selected, setSelected] = React.useState<string | null>(null);
+    // The open plugin is the store's (the sidebar's plugin items write it
+    // too); one the list does not have (removed) goes back to none.
+    const selected = usePluginSelection();
+    const setSelected = setPluginSelection;
 
     // The update check (P6): the page's own read of it, once on opening and
     // again on the button (force). A failed automatic check stays silent.
@@ -67,9 +75,30 @@ function PluginsContent({api}: {api: PluginsApi}) {
         api.list().then((rows) => {
             setList(rows);
             setFailed(false);
+            bumpPluginList();
         }, () => setFailed(true));
     }, [api]);
     React.useEffect(read, [read]);
+    // Only a changed list (a re-read, e.g. after a removal) drops an id it
+    // lacks: a list older than the sidebar's must not undo a fresh choice (the
+    // detail reads by id, so it opens anyway).
+    const selectedRef = React.useRef(selected);
+    selectedRef.current = selected;
+    React.useEffect(() => {
+        const current = selectedRef.current;
+        if (list && current !== null
+            && !list.some((item) => item.id === current)) {
+            setPluginSelection(null);
+        }
+    }, [list]);
+    // The detail comes after the list, install and catalog: bring it into
+    // view when a plugin gets opened (from the sidebar, or on mounting).
+    const detailRef = React.useRef<HTMLDivElement | null>(null);
+    React.useEffect(() => {
+        if (shell && selected) {
+            detailRef.current?.scrollIntoView?.({block: "start"});
+        }
+    }, [shell, selected]);
 
     const onError = React.useCallback((text: string) => {
         showSnackbar(text, "error");
@@ -259,13 +288,16 @@ function PluginsContent({api}: {api: PluginsApi}) {
             ) : null}
             {shell ? flow.dialog : null}
             {shell && selected ? (
-                <PluginDetailView api={api} id={selected} language={language}
-                                  flow={flow} reloadKey={reloadKey}
-                                  onChanged={read} onError={onError}
-                                  onRemoved={() => {
-                                      setSelected(null);
-                                      read();
-                                  }}/>
+                <Box ref={detailRef}>
+                    <PluginDetailView api={api} id={selected}
+                                      language={language}
+                                      flow={flow} reloadKey={reloadKey}
+                                      onChanged={read} onError={onError}
+                                      onRemoved={() => {
+                                          setSelected(null);
+                                          read();
+                                      }}/>
+                </Box>
             ) : null}
             {shell ? (
                 <DevSection api={api} onChanged={read} onError={onError}/>

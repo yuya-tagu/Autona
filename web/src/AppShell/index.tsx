@@ -20,6 +20,7 @@ import {navigateToPanel} from "../PanelShell/hostApi";
 import {useShellAccess} from "../PanelShell/useShellAccess";
 import {Header, TournamentDialog, useTournamentInfo} from "./Header";
 import {Nav} from "./Nav";
+import {usePluginNavItems} from "./usePluginNavItems";
 import {Footer, StatusLine} from "./Footer";
 import {iconUrl} from "./navTable";
 import {SIDEBAR_WIDTH, Tell, useReport} from "./parts";
@@ -76,6 +77,7 @@ function Sidebar({panel, go, report, tell, shellAccess, onCollapse,
     collapseRef: React.Ref<HTMLButtonElement>;
     withStatus: boolean;
 }) {
+    const plugins = usePluginNavItems(shellAccess.access === "shell");
     return (
         <Box component="aside" aria-label={i18n.t("app_sidebar")}
              data-testid="app-sidebar"
@@ -87,7 +89,7 @@ function Sidebar({panel, go, report, tell, shellAccess, onCollapse,
                     onOpenTournament={onOpenTournament}
                     collapseRef={collapseRef}/>
             <Divider/>
-            <Nav panel={panel} go={go}/>
+            <Nav panel={panel} go={go} plugins={plugins}/>
             <Divider/>
             <Footer access={shellAccess.access} retry={shellAccess.retry}
                     go={go} tell={tell} withStatus={withStatus}/>

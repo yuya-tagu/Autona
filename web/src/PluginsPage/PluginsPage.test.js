@@ -22,6 +22,10 @@ import {
 } from "./formFields";
 import {pickErrorText, refusalText} from "./RunView";
 import {timeoutText} from "./PluginDetailView";
+import {
+    setPluginSelection,
+    usePluginSelection,
+} from "./pluginSelection";
 
 // The plugins page (ADR-009 D4) against the in-memory mock API. The shell
 // probe is stubbed: the page is shown as the desktop's shared view.
@@ -43,6 +47,7 @@ jest.mock("../websocketConnection", () => ({
 }));
 
 beforeEach(() => {
+    setPluginSelection(null);
     mockAccess = "shell";
     mockRetry.mockClear();
 });
@@ -960,4 +965,101 @@ test("every english plugins key has a japanese one and the reverse", () => {
         .filter((k) => k.startsWith("plugins_")).sort();
     expect(keys(ja)).toEqual(keys(en));
     expect(keys(en).length).toBeGreaterThan(50);
+});
+
+describe("the open plugin is the shared selection", () => {
+    function Selection() {
+        return <p data-testid="selection">{String(usePluginSelection())}</p>;
+    }
+
+    function showWithSelection(api) {
+        return render(
+            <PanelShellContext.Provider
+                value={{panel: "plugins", desktop: true, language: "en"}}>
+                <PluginsPage api={api}/>
+                <Selection/>
+            </PanelShellContext.Provider>);
+    }
+
+    test("a selection made before opening opens that plugin's detail", async () => {
+        setPluginSelection("taguyan.webhook");
+        show(createMockPluginsApi());
+
+        expect(await screen.findByTestId("plugin-detail")).toBeInTheDocument();
+        expect(screen.getByTestId("plugin-row-taguyan.webhook"))
+            .toHaveAttribute("aria-pressed", "true");
+    });
+
+    test("a selection changed while open switches the detail", async () => {
+        show(createMockPluginsApi());
+        await screen.findByTestId("plugin-row-me.sandbox");
+        expect(screen.queryByTestId("plugin-detail")).not.toBeInTheDocument();
+
+        act(() => setPluginSelection("me.sandbox"));
+        await screen.findByTestId("plugin-detail");
+        expect(screen.getByTestId("plugin-row-me.sandbox"))
+            .toHaveAttribute("aria-pressed", "true");
+
+        act(() => setPluginSelection("taguyan.webhook"));
+        await waitFor(() => expect(
+            screen.getByTestId("plugin-row-taguyan.webhook"))
+            .toHaveAttribute("aria-pressed", "true"));
+        expect(screen.getByTestId("plugin-row-me.sandbox"))
+            .toHaveAttribute("aria-pressed", "false");
+    });
+
+    test("a click on a row writes the selection", async () => {
+        showWithSelection(createMockPluginsApi());
+        fireEvent.click(await screen.findByTestId("plugin-row-me.sandbox"));
+
+        expect(screen.getByTestId("selection")).toHaveTextContent("me.sandbox");
+    });
+
+    test("an id the list does not have goes back to none when the list is read again", async () => {
+        const api = createMockPluginsApi();
+        const view = showWithSelection(api);
+        await screen.findByTestId("plugin-row-me.sandbox");
+        act(() => setPluginSelection("me.sandbox"));
+        await screen.findByTestId("plugin-detail");
+
+        // A new api object reads the list again, now without that plugin.
+        const rows = await api.list();
+        const reread = {...api, list: async () =>
+            rows.filter((row) => row.id !== "me.sandbox")};
+        view.rerender(
+            <PanelShellContext.Provider
+                value={{panel: "plugins", desktop: true, language: "en"}}>
+                <PluginsPage api={reread}/>
+                <Selection/>
+            </PanelShellContext.Provider>);
+
+        await waitFor(() => expect(screen.getByTestId("selection"))
+            .toHaveTextContent("null"));
+    });
+
+    test("an id the page's list lacks stays chosen until the list changes", async () => {
+        showWithSelection(createMockPluginsApi());
+        await screen.findByTestId("plugin-row-me.sandbox");
+
+        act(() => setPluginSelection("newer.plugin"));
+        await act(() => sleep(50));
+
+        expect(screen.getByTestId("selection"))
+            .toHaveTextContent("newer.plugin");
+    });
+
+    test("the opened detail is scrolled into view", async () => {
+        const scroll = jest.fn();
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = scroll;
+        try {
+            setPluginSelection("taguyan.webhook");
+            show(createMockPluginsApi());
+            await screen.findByTestId("plugin-detail");
+
+            expect(scroll).toHaveBeenCalledWith({block: "start"});
+        } finally {
+            Element.prototype.scrollIntoView = original;
+        }
+    });
 });
