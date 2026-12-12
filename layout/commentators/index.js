@@ -87,12 +87,21 @@ function escapeHtml(s) {
 // glyph is assets/icons/commentary/<stem>.svg painted through a CSS mask so
 // it takes the badge's currentColor. The URL is built here and set on the
 // element directly (a relative url() in a CSS variable resolves against the
-// wrong base).
+// wrong base), through style.setProperty with a quoted string so a folder
+// name holding ' ( ) ; cannot break the declaration.
 const ICON_STEM_PATTERN = /^[a-z0-9_]+$/;
 
 function iconUrl(stem) {
   return new URL(
     "../../assets/icons/commentary/" + stem + ".svg", document.baseURI).href;
+}
+
+function applyIconMasks(root) {
+  for (const glyph of root.querySelectorAll(".role-badge-glyph[data-icon]")) {
+    const url = "url(" + JSON.stringify(iconUrl(glyph.dataset.icon)) + ")";
+    glyph.style.setProperty("-webkit-mask-image", url);
+    glyph.style.setProperty("mask-image", url);
+  }
 }
 
 // Legacy shapes stored the icon as role text (exact label match).
@@ -124,10 +133,10 @@ function roleBadges(caster) {
   }
   const badges = [];
   if (iconStem) {
-    const url = `url('${iconUrl(iconStem)}')`;
+    // The mask is set by applyIconMasks once the card is in the DOM.
     badges.push(
-      `<span class="role-badge role-badge-icon"><span class="role-badge-glyph" ` +
-      `style="-webkit-mask-image: ${url}; mask-image: ${url}"></span></span>`);
+      `<span class="role-badge role-badge-icon">` +
+      `<span class="role-badge-glyph" data-icon="${iconStem}"></span></span>`);
   }
   for (const text of texts) {
     badges.push(`<span class="role-badge">${escapeHtml(text)}</span>`);
@@ -184,6 +193,7 @@ async function renderCasters(casters) {
         </span>
       </div>
     `;
+    applyIconMasks(card);
     bar.appendChild(card);
 
     // Transcript adds the romaji reading for JP tags (kuroshiro).

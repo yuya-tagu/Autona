@@ -317,7 +317,7 @@ function CasterCard({
                         value={icon}
                         onChange={(event) => chooseIcon(event.target.value)}
                         // 40+ options: scroll the menu instead of filling the screen
-                        slotProps={{select: {MenuProps: {PaperProps: {style: {maxHeight: 400}}}}}}
+                        slotProps={{select: {MenuProps: {slotProps: {paper: {sx: {maxHeight: 400}}}}}}}
                         sx={{width: NARROW, flexShrink: 0}}
                     >
                         <MenuItem value="">
