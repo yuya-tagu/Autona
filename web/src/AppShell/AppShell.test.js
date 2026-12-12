@@ -108,6 +108,7 @@ function freshServer() {
                                    loadRevision: 4}),
         game: () => ok(202, {accepted: true}),
         put: () => ok(200, {...server.format, changed: true}),
+        reveal: () => ok(200, undefined),
     };
 }
 
@@ -209,6 +210,9 @@ beforeEach(() => {
         if (method === "POST" && pathname === "/api/v1/game") {
             return server.game(JSON.parse(init.body));
         }
+        if (method === "POST" && pathname === "/api/v1/layouts/folder:reveal") {
+            return server.reveal();
+        }
         if (method === "PUT" && pathname === "/api/v1/battle-format") {
             return server.put(JSON.parse(init.body));
         }
@@ -255,7 +259,7 @@ test("the navigation is the Qt sidebar's: its headings and items in order", asyn
     });
     expect(NAV_SECTIONS.flatMap((section) => section.items.map((item) => item.panel)))
         .toEqual(["event", "stream", "scoreboard", "board", "thumbnail",
-                  "result", "top8", "commentary", "statsPreview", "stats",
+                  "result", "top8", "commentary", "statsPreview", "effects", "stats",
                   "playerBrowser", "archive", "plugins"]);
 });
 
@@ -949,7 +953,8 @@ test("in the desktop's window the Help menu asks the desktop", async () => {
         .map((item) => item.textContent);
     expect(items).toEqual([
         i18n.t("app_settings"), i18n.t("app_always_on_top"),
-        i18n.t("app_add_game_assets"), i18n.t("app_open_reference"),
+        i18n.t("app_add_game_assets"), i18n.t("app_open_layout_folder"),
+        i18n.t("app_open_reference"),
         i18n.t("app_companion_settings"), i18n.t("app_obs_settings"),
         i18n.t("app_check_updates"), i18n.t("app_discord"),
         i18n.t("app_inquiry"), i18n.t("app_about")]);
@@ -1005,6 +1010,35 @@ test("in the desktop's window the Help menu asks the desktop", async () => {
     await settle();
     expect(screen.getByText(i18n.t("app_updates_busy"))).toBeInTheDocument();
     act(() => receiveShellState({}));
+});
+
+test("in the desktop's window the Help menu opens the layout folder; a failure is told", async () => {
+    server.session = ok(200, {ticket: "ticket-1"});
+    await renderAt("/web/app/event?desktop=1&lng=en");
+
+    let menu = await openMenu("app-help");
+    fireEvent.click(within(menu).getByRole("menuitem",
+                                           {name: i18n.t("app_open_layout_folder")}));
+    await settle();
+    expect(calls("POST", "/api/v1/layouts/folder:reveal")).toHaveLength(1);
+    expect(screen.queryByText(i18n.t("app_layout_folder_failed"))).not.toBeInTheDocument();
+
+    server.reveal = () => refuse(404, "NOT_FOUND");
+    menu = await openMenu("app-help");
+    fireEvent.click(within(menu).getByRole("menuitem",
+                                           {name: i18n.t("app_open_layout_folder")}));
+    await settle();
+    expect(calls("POST", "/api/v1/layouts/folder:reveal")).toHaveLength(2);
+    expect(screen.getByText(i18n.t("app_layout_folder_failed"))).toBeInTheDocument();
+});
+
+test("elsewhere the Help menu offers no layout folder", async () => {
+    server.session = refuse(403, "FORBIDDEN");
+    await renderAt("/web/app/event?lng=en");
+
+    const menu = await openMenu("app-help");
+    expect(within(menu).queryByText(i18n.t("app_open_layout_folder")))
+        .not.toBeInTheDocument();
 });
 
 test("elsewhere the Help menu offers no shell request, and links the addresses", async () => {

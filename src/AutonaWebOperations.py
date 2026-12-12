@@ -719,6 +719,10 @@ def reveal_layout_folder(layoutId):
     return LayoutCatalog.RevealLayoutFolder(layoutId)
 
 
+def reveal_layouts_folder():
+    return LayoutCatalog.RevealRoot()
+
+
 def set_feature_colors(feature, colors):
     """Set one feature's theme / accent colours (ColorService kind ->
     "#rrggbb"), both in one save cycle when both come -- the Qt card's

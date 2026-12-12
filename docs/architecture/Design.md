@@ -322,7 +322,8 @@ held のボードは「反映」を押すまで配信自体が保留されるの
 | `event` | Tournament Info | 大会の設定・再取得・解除、大会情報、ゲーム選択、大会カラー、アイコン / バナー | `TournamentService`・`TournamentInfoService`・`TournamentMediaService`・`ColorService` |
 | `stream` | Stream Settings | 配信先・タイトル・団体素材・配信サムネ | `StreamService` |
 | `scoreboard` | Scoreboard | スコア入力・選手編集・match バー・反映・X 投稿・セット選択 / 配信台のダイアログ。形式は 1v1 / チーム / クルー | `AutonaActions`・`PlayerService`・`CrewBattleService`・`SetFollowService` |
-| `board` | Board | 配信用スコアボードのデザイン選択・OBS 用ファイルの案内 | `LayoutCatalog` |
+| `board` | Board | 配信用スコアボードのデザイン選択・OBS 用 URL の案内（対戦形式に連動。Team / Crew はボード番号つき） | `LayoutCatalog` |
+| `effects` | Effects | 勝者ポップアップの OBS 用 URL の案内（対戦形式に連動）。ファイルのパスは出さない | （読むだけ。対戦形式は `GET /battle-format`） |
 | `thumbnail` | Thumbnail Settings | 試合サムネイルの設定・プレビュー・作成 | `ThumbnailService` |
 | `result` | Result Settings | 大会リザルトの行・レイアウト・プレビュー・作成・X 投稿 | `ResultService` |
 | `top8` | Top 8 Display Settings | Top 8 の選手・スコア・Start.gg 取り込み・デザイン選択 | `Top8Service` |
@@ -331,8 +332,11 @@ held のボードは「反映」を押すまで配信自体が保留されるの
 | `stats` | Statistics | 統計の取得と 4 タブ（直近の対戦・戦績・大会履歴・この大会の試合一覧）。read-only | `StatsService`・`AnalysisService` |
 | `playerBrowser` | Player List | 参加者と登録済み選手の一覧・編集（state に書かない） | `PlayerDirectory`・`PlayerDB` |
 | `archive` | Archive Clipper | 配信アーカイブをセットごとに区切って書き出す（§4.2.5） | `ArchiveJobService` ほか |
+| `plugins` | Plugins | プラグインの一覧・導入・設定・更新（ADR-009） | `PluginService` ほか |
 
-Help & Settings から開く**メニューのページ**（サイドバーの項目ではない）: `settings`（一般・ネットワーク・言語・ホットキー）・`api`（リファレンスとテスター）・`companion`・`obs`・`about`・`assets`（ゲームアセットの追加）。ナビをハイライトせず、終了時は直前のページを覚える。
+サイドバーのカテゴリは Scoreboard / 設定系 / 各種データ（`stats`・`playerBrowser`）/ プラグイン（`archive`・`plugins`）。OBS に入れるのは http の URL で、ローカルファイルは勧めない（OBS が `out/program_state.json` を開いたままだと Autona の書き込みが失敗し、更新が届かなくなることがある）。
+
+Help & Settings から開く**メニューのページ**（サイドバーの項目ではない）: `settings`（一般・ネットワーク・言語・ホットキー）・`api`（リファレンスとテスター）・`companion`・`obs`・`about`・`assets`（ゲームアセットの追加）。メニューにはほかに「レイアウトフォルダを開く」（デスクトップのみ。`POST /layouts/folder:reveal`）がある。ナビをハイライトせず、終了時は直前のページを覚える。
 
 #### 4.1.2 ページの追加・削除
 

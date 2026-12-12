@@ -506,6 +506,18 @@ def RevealLayoutFolder(layoutId, root=None):
     return _Reveal(path, base, select=False)
 
 
+def RevealRoot(root=None):
+    """Open the layout folder itself (Root(), or ``root``) in this PC's file
+    manager: the Help & Settings menu's "open the layout folder". Takes no
+    path from a client. False, starting nothing, when the folder does not
+    exist (logged); a file manager that cannot be started raises OSError."""
+    base = _Base(root)
+    if not os.path.isdir(base):
+        logger.warning("LayoutCatalog: no layout folder to show")
+        return False
+    return _Reveal(base, base, select=False)
+
+
 def CustomLayouts(customRoot):
     """Designer projects below ``customRoot`` (``layout/custom``).
 

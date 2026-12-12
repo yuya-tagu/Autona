@@ -13,7 +13,9 @@ import {
 import CheckIcon from "@mui/icons-material/Check";
 import i18n from "../i18n/config";
 import {DARK_TOKENS} from "../themes";
+import {apiPost} from "../api";
 import {copyText} from "../PanelShell/clipboard";
+import {WRITE_OPTIONS} from "../PanelShell/requests";
 import {usePanelShell} from "../PanelShell/context";
 import {
     ShellRequestError,
@@ -169,6 +171,17 @@ export function Footer({access, retry, go, tell, withStatus}: {
         });
     };
 
+    // The layout folder opens in this PC's file manager (the route is the
+    // desktop's alone, SHELL; it takes no path).
+    const openLayoutFolder = () => {
+        setMenu(false);
+        apiPost("/api/v1/layouts/folder:reveal", {}, WRITE_OPTIONS).catch(
+            (error: unknown) => {
+                console.error(error);
+                tell(i18n.t("app_layout_folder_failed"));
+            });
+    };
+
     const copyInquiry = () => {
         setMenu(false);
         copyText(BUSINESS_INQUIRY_EMAIL).then((copied) => {
@@ -254,6 +267,12 @@ export function Footer({access, retry, go, tell, withStatus}: {
                     <MenuIcon/>
                     <ListItemText>{i18n.t("app_add_game_assets")}</ListItemText>
                 </MenuItem>
+                {shell && (
+                    <MenuItem onClick={openLayoutFolder}>
+                        <MenuIcon/>
+                        <ListItemText>{i18n.t("app_open_layout_folder")}</ListItemText>
+                    </MenuItem>
+                )}
                 <Divider/>
                 <ListSubheader disableSticky
                                sx={{lineHeight: "32px", bgcolor: "transparent"}}>

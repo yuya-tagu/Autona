@@ -356,6 +356,8 @@ ROUTE_ACCESS = {
     "api_v1.create_layout": SHELL,
     "api_v1.get_layout_ai_prompt": SHELL,
     "api_v1.reveal_layout_folder": SHELL,
+    # Opening layout/ itself (Help & Settings menu): the same window on this PC.
+    "api_v1.reveal_layouts_folder": SHELL,
     # The archive clipper (ADR-006 A1, D7). The answers name this PC's
     # paths and files: never a LAN device, not with the token, not the
     # preview listener. The reads (the status, the jobs, a job) are
@@ -730,7 +732,7 @@ def FramedElsewhere(fetchDest, fetchSite):
 # line-up (S4b); "stream" is 配信設定 (S4e); "event" is 大会情報 (S4g);
 # "top8" is the Top 8 display settings (S4i); "stats" is 統計情報, the
 # tournament's match list included (S4k);
-# "statsPreview" is 統計情報表示設定 (S4l);
+# "statsPreview" is 統計情報表示設定 (S4l); "effects" is 演出設定 (the winner popup);
 # "playerBrowser" is 選手リスト (S4n); "thumbnail" is サムネイル (S4p);
 # "result" is 大会リザルト (S4r); "board" is スコアボード設定 (S4s);
 # "scoreboard" is スコアボード入力 (S4aa); "settings" is 設定 (S4af: the Help &
@@ -752,6 +754,7 @@ WEB_PANELS = frozenset({
     "top8",
     "stats",
     "statsPreview",
+    "effects",
     "playerBrowser",
     "thumbnail",
     "result",

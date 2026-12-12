@@ -1,26 +1,47 @@
 import React from "react";
-import {act, cleanup, fireEvent, render, screen, within} from "@testing-library/react";
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import {Provider} from "react-redux";
 import i18n from "../i18n/config";
 import {autonaStore} from "../redux/store";
 import {autonaStateSlice} from "../redux/autonaState";
+import {BACKEND_PORT} from "../env";
 import {PanelShellContext} from "../PanelShell/context";
 import {LOAD_ATTEMPTS, LOAD_RETRY_MS} from "../PanelShell/requests";
 import DesignPane from "../CommentaryPage/DesignPane";
 import BoardPage from "./index";
+import socketConnection from "../websocketConnection";
 
 // The Board panel in React (ADR-005 S4s): the design from the scoreboards and
-// the Designer projects (GET / PUT /api/v1/layouts/selected/board), the OBS
-// files' paths (GET .../obs-path, this PC or the token), "show in Explorer"
-// (POST ...:reveal), the winner popup on the preview (the page's own), the
-// feature's colours and the Designer's new window.
+// the Designer projects (GET / PUT /api/v1/layouts/selected/board), the winner
+// popup on the preview (the page's own), the feature's colours, the Designer's
+// new window and the OBS card (the design's URL, which follows the format).
 
 jest.setTimeout(20000);
 
 jest.mock("../websocketConnection", () => {
-    const socket = {connected: false, emit: jest.fn(), on: jest.fn(), off: jest.fn()};
+    const handlers = {};
+    const socket = {
+        connected: false,
+        emit: () => undefined,
+        handlers,
+        // Not jest.fn: CRA resets mocks' implementations before each test.
+        on: (event, handler) => {
+            (handlers[event] = handlers[event] ?? new Set()).add(handler);
+        },
+        off: (event, handler) => {
+            handlers[event]?.delete(handler);
+        },
+    };
     return {__esModule: true, default: {instance: () => socket}};
 });
+
+// A Socket.IO notice to the page, as the server sends it.
+function notice(event, message = {}) {
+    const socket = socketConnection.instance();
+    for (const handler of [...(socket.handlers[event] ?? [])]) {
+        handler(message);
+    }
+}
 
 const SIMPLE = {id: "scoreboard_simple", kind: "scoreboard", displayName: "Simple",
                 format: "1v1 / チーム", game: "汎用（全ゲーム）", entry: "index.html"};
@@ -35,16 +56,14 @@ const PREVIEW_PORT = 52345;
 
 let designs;
 let selected;
-// The status GET .../obs-path / the list / every write answers instead of 200,
-// when set.
-let refuseFiles;
+// The status the list / every write answers instead of 200, when set.
 let refuseList;
 let refuseWrite;
 // What a GET of the list / a PUT or POST waits on, when set.
 let holdRead;
 let holdWrite;
-// Run as GET .../obs-path is asked, once: what happens between the two reads.
-let beforePaths;
+// The battle format GET /api/v1/battle-format answers (singles: board 1).
+let battleFormat;
 
 function answer(status, body) {
     return {
@@ -109,18 +128,6 @@ function popupFrame() {
     return screen.queryByTitle(i18n.t("board_popup_preview"));
 }
 
-function designPath() {
-    return screen.getByRole("textbox", {name: i18n.t("board_obs_design_path")});
-}
-
-function popupPath() {
-    return screen.getByRole("textbox", {name: i18n.t("board_obs_popup_path")});
-}
-
-function fileButton(path, action) {
-    return screen.getByRole("button", {name: `${i18n.t(path)}: ${i18n.t(action)}`});
-}
-
 async function comeBack(how) {
     await act(async () => {
         how();
@@ -170,12 +177,11 @@ beforeEach(() => {
     jest.useFakeTimers();
     designs = [SIMPLE, PLAIN, MINE];
     selected = SIMPLE;
-    refuseFiles = null;
     refuseList = null;
     refuseWrite = null;
     holdRead = null;
     holdWrite = null;
-    beforePaths = null;
+    battleFormat = {format: "singles", board: 1};
     if (typeof AbortSignal.timeout !== "function") {
         AbortSignal.timeout = () => undefined;
     }
@@ -205,17 +211,8 @@ beforeEach(() => {
             }
             return entry ? answer(200, {ok: true, data: entry}) : refusal(404);
         }
-        if (method === "GET"
-                && path === "/api/v1/layouts/selected/board/obs-path") {
-            if (beforePaths) {
-                beforePaths();
-                beforePaths = null;
-            }
-            return refuseFiles ? refusal(refuseFiles) : answer(200, {ok: true, data: {
-                designId: selected ? selected.id : null,
-                design: selected ? `C:\\Autona\\layout\\${selected.id}\\${selected.entry}` : null,
-                winnerPopup: "C:\\Autona\\layout\\winner_popup\\index.html",
-            }});
+        if (method === "GET" && path === "/api/v1/battle-format") {
+            return answer(200, {ok: true, data: battleFormat});
         }
         if (method === "GET" && path === "/api/v1/health") {
             // The preview listener's port (ADR-005 S-final SF-8a).
@@ -323,7 +320,6 @@ test("picking a design keeps it and follows the answer", async () => {
     expect(designSelect()).toHaveTextContent("Custom: 決勝");
     expect(preview()).toHaveAttribute(
         "src", expect.stringMatching(/\/layout\/custom\/mine\/index\.html$/));
-    expect(designPath()).toHaveValue("C:\\Autona\\layout\\custom/mine\\index.html");
 });
 
 test("a design refused is told and the list is read again", async () => {
@@ -340,15 +336,13 @@ test("a design refused is told and the list is read again", async () => {
     expect(calls("GET", "/api/v1/layouts").length).toBe(reads + 1);
 });
 
-test("no design at all: the text, no preview, the popup's path still", async () => {
+test("no design at all: the text, no preview", async () => {
     designs = [];
     selected = null;
     await renderPage();
 
     expect(screen.getByText(i18n.t("board_no_design"))).toBeInTheDocument();
     expect(screen.queryByTitle(i18n.t("commentary_preview"))).toBeNull();
-    expect(designPath()).toHaveValue("");
-    expect(popupPath()).toHaveValue("C:\\Autona\\layout\\winner_popup\\index.html");
 
     // A design added since: the reload button is the way to it, with no focus.
     designs = [SIMPLE];
@@ -435,7 +429,7 @@ test("a design missing from one read, mid-save, is back with the next", async ()
     expect(calls("PUT", "/api/v1/layouts/selected/board")).toEqual([]);
 });
 
-test("the kept design gone from the folder: the fallback is shown, its path too", async () => {
+test("the kept design gone from the folder: the fallback is shown", async () => {
     selected = MINE;
     await renderPage();
 
@@ -446,8 +440,6 @@ test("the kept design gone from the folder: the fallback is shown, its path too"
     expect(designSelect()).toHaveTextContent("Simple");
     expect(preview()).toHaveAttribute(
         "src", expect.stringMatching(/\/layout\/scoreboard_simple\/index\.html$/));
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_simple\\index.html");
     // The fallback is the server's to show, not the page's to keep.
     expect(calls("PUT", "/api/v1/layouts/selected/board")).toEqual([]);
 });
@@ -499,10 +491,7 @@ test("a read that started during a pick does not bring the old design back", asy
     await open(read);
 
     expect(designSelect()).toHaveTextContent("Plain");
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_plain\\index.html");
-    // Dropped, not taken and put right by the paths' answer: the old design
-    // never reached the frame.
+    // Dropped: the old design never reached the frame.
     expect(preview()).toBe(frame);
     expect(calls("GET", "/api/v1/layouts/selected/board").length).toBe(reads);
 });
@@ -518,10 +507,19 @@ test("after a refused pick the read that follows is taken", async () => {
     expect(designSelect()).toHaveTextContent("Plain");
 });
 
+test("the same design with another entry file: the preview follows it", async () => {
+    await renderPage();
+
+    selected = {...SIMPLE, entry: "main.html"};
+    await focusAgain();
+
+    expect(preview()).toHaveAttribute(
+        "src", expect.stringMatching(/\/layout\/scoreboard_simple\/main\.html$/));
+});
+
 test("the reload button reads everything again and loads the frames again", async () => {
     await renderPage();
     const frame = preview();
-    const paths = calls("GET", "/api/v1/layouts/selected/board/obs-path").length;
 
     designs = [SIMPLE, PLAIN, MINE, NEW];
     fireEvent.click(reloadButton());
@@ -532,8 +530,6 @@ test("the reload button reads everything again and loads the frames again", asyn
     fireEvent.mouseDown(designSelect());
     expect(screen.getByRole("option", {name: "Custom: 新作"})).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("listbox"), {key: "Escape"});
-    expect(calls("GET", "/api/v1/layouts/selected/board/obs-path").length)
-        .toBe(paths + 1);
     expect(calls("PUT", "/api/v1/layouts/selected/board")).toEqual([]);
 });
 
@@ -545,7 +541,6 @@ test("the reload button follows another selection, with no focus needed", async 
     await settle();
 
     expect(designSelect()).toHaveTextContent("Custom: 決勝");
-    expect(designPath()).toHaveValue("C:\\Autona\\layout\\custom/mine\\index.html");
 });
 
 // ── the preview's size ───────────────────────────────────────────────────
@@ -661,235 +656,40 @@ test("the picture is behind the frames, sized to the preview", async () => {
     expect(style.backgroundSize).toBe("100% 100%");
 });
 
-// ── the OBS files ────────────────────────────────────────────────────────
+// ── the OBS card ─────────────────────────────────────────────────────────
 
-test("the paths are shown and copied", async () => {
+test("the OBS card shows no file path, no Explorer button, and reads no path", async () => {
+    await renderPage();
+    const card = screen.getByRole("region", {name: i18n.t("board_obs_title")});
+
+    // Only the URL (with its copy) is there: no path field, no "show in Explorer".
+    expect(within(card).getAllByRole("textbox")).toHaveLength(1);
+    expect(within(card).queryByText(/Explorer|エクスプローラ/)).toBeNull();
+    expect(within(card).queryByText(/C:\\Autona/)).toBeNull();
+    expect(screen.queryByRole("button", {name: /Explorer|エクスプローラ/})).toBeNull();
+    // The design's file location is never asked for, nor opened.
+    expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname
+        .endsWith("/obs-path"))).toBe(false);
+    expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname
+        .endsWith(":reveal"))).toBe(false);
+});
+
+test("the design's URL is copied", async () => {
     const writeText = jest.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", {
         configurable: true, value: {writeText}});
     await renderPage();
-
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_simple\\index.html");
-    expect(designPath()).toHaveAttribute("readonly");
-    expect(popupPath()).toHaveValue("C:\\Autona\\layout\\winner_popup\\index.html");
-
-    fireEvent.click(fileButton("board_obs_popup_path", "commentary_obs_copy"));
-    await settle();
-
-    expect(writeText).toHaveBeenCalledWith(
-        "C:\\Autona\\layout\\winner_popup\\index.html");
-    expect(await screen.findByText(i18n.t("commentary_obs_copied")))
-        .toBeInTheDocument();
-});
-
-test("the path never shows another design's while the new one's is read", async () => {
-    await renderPage();
-
-    let release;
-    const gate = new Promise((resolve) => {
-        release = resolve;
-    });
-    const real = global.fetch.getMockImplementation();
-    global.fetch.mockImplementation(async (url, init) => {
-        if (new URL(url).pathname.endsWith("/obs-path")) {
-            await gate;
-        }
-        return real(url, init);
-    });
-
-    pick(designSelect(), "Plain");
-    await settle();
-    expect(designSelect()).toHaveTextContent("Plain");
-    expect(designPath()).toHaveValue("");
-    expect(fileButton("board_obs_design_path", "commentary_obs_copy")).toBeDisabled();
-    // The popup's is the same whatever the design.
-    expect(popupPath()).toHaveValue("C:\\Autona\\layout\\winner_popup\\index.html");
-
-    await act(async () => {
-        release();
-    });
-    await settle();
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_plain\\index.html");
-});
-
-test("another computer without the token: told, the page goes on", async () => {
-    refuseFiles = 401;
-    await renderPage();
-
     const card = screen.getByRole("region", {name: i18n.t("board_obs_title")});
-    expect(within(card).getByText(i18n.t("board_obs_token_required")))
-        .toBeInTheDocument();
-    expect(designPath()).toHaveValue("");
-    expect(fileButton("board_obs_design_path", "commentary_obs_copy")).toBeDisabled();
-    expect(fileButton("board_obs_design_path", "board_obs_reveal")).toBeDisabled();
-    expect(designSelect()).toHaveTextContent("Simple");
-});
+    const url = within(card).getByRole(
+        "textbox", {name: i18n.t("board_obs_design_url")});
 
-test("the paths failing otherwise are told as such", async () => {
-    refuseFiles = 404;
-    await renderPage();
-
-    expect(screen.getByText(i18n.t("board_obs_load_failed"))).toBeInTheDocument();
-});
-
-test.each([
-    ["shown again", () => showAgain()],
-    ["the focus back", () => focusAgain()],
-    ["the reload button", async () => {
-        fireEvent.click(reloadButton());
-        await settle();
-    }],
-])("paths that could not be read are read again on %s", async (_name, again) => {
-    refuseFiles = 404;
-    await renderPage();
-    expect(screen.getByText(i18n.t("board_obs_load_failed"))).toBeInTheDocument();
-    expect(designPath()).toHaveValue("");
-
-    refuseFiles = null;
-    await again();
-
-    expect(screen.queryByText(i18n.t("board_obs_load_failed"))).toBeNull();
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_simple\\index.html");
-});
-
-test("the same design with another entry file: the path and the preview follow it", async () => {
-    await renderPage();
-
-    selected = {...SIMPLE, entry: "main.html"};
-    await focusAgain();
-
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_simple\\main.html");
-    expect(preview()).toHaveAttribute(
-        "src", expect.stringMatching(/\/layout\/scoreboard_simple\/main\.html$/));
-});
-
-test("paths answered for another design are not shown, and the selection is read again", async () => {
-    await renderPage();
-    const held = gate();
-    let selectionReads = 0;
-    const real = global.fetch.getMockImplementation();
-
-    // Another client chooses after the page has read the selection, before it
-    // reads the paths. The read of the selection this causes is held, to look.
-    selected = SIMPLE;
-    beforePaths = () => {
-        selected = PLAIN;
-        global.fetch.mockImplementation(async (url, init) => {
-            if (new URL(url).pathname.endsWith("/layouts/selected/board")) {
-                selectionReads += 1;
-                await held.promise;
-            }
-            return real(url, init);
-        });
-    };
-    await focusAgain();
-
-    expect(selectionReads).toBe(1);
-    expect(designSelect()).toHaveTextContent("Simple");
-    expect(designPath()).toHaveValue("");
-    expect(fileButton("board_obs_design_path", "board_obs_reveal")).toBeDisabled();
-
-    await open(held);
-
-    expect(selectionReads).toBe(1);
-    expect(designSelect()).toHaveTextContent("Plain");
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_plain\\index.html");
-});
-
-test("an answer for another design reads the selection once, then agrees", async () => {
-    await renderPage();
-    selected = SIMPLE;
-    beforePaths = () => {
-        selected = PLAIN;
-    };
-    const reads = calls("GET", "/api/v1/layouts/selected/board").length;
-
-    await focusAgain();
+    fireEvent.click(within(card).getByRole("button", {
+        name: `${i18n.t("board_obs_design_url")}: ${i18n.t("commentary_obs_copy")}`}));
     await settle();
 
-    expect(designSelect()).toHaveTextContent("Plain");
-    // The focus's, and the one the answer for another design asked for.
-    expect(calls("GET", "/api/v1/layouts/selected/board").length).toBe(reads + 2);
-});
-
-test("show in Explorer names the target and the design shown, never a path", async () => {
-    await renderPage();
-
-    fireEvent.click(fileButton("board_obs_design_path", "board_obs_reveal"));
-    await settle();
-    fireEvent.click(fileButton("board_obs_popup_path", "board_obs_reveal"));
-    await settle();
-
-    expect(calls("POST", "/api/v1/layouts/selected/board:reveal")).toEqual([
-        {target: "design", designId: "scoreboard_simple"},
-        {target: "winnerPopup"}]);
-});
-
-test("the design selected elsewhere: refused, told, and read again", async () => {
-    await renderPage();
-    selected = PLAIN;
-    refuseWrite = 409;
-
-    fireEvent.click(fileButton("board_obs_design_path", "board_obs_reveal"));
-    await settle();
-
-    expect(await screen.findByText(i18n.t("board_reveal_changed"))).toBeInTheDocument();
-    expect(designSelect()).toHaveTextContent("Plain");
-    expect(designPath()).toHaveValue(
-        "C:\\Autona\\layout\\scoreboard_plain\\index.html");
-});
-
-test("one window at a time: the buttons wait for the answer", async () => {
-    await renderPage();
-    const held = gate();
-    holdWrite = held.promise;
-    const design = fileButton("board_obs_design_path", "board_obs_reveal");
-    const popup = fileButton("board_obs_popup_path", "board_obs_reveal");
-
-    fireEvent.click(design);
-    await settle();
-    expect(design).toBeDisabled();
-    expect(popup).toBeDisabled();
-    // What needs no window stays.
-    expect(fileButton("board_obs_design_path", "commentary_obs_copy")).toBeEnabled();
-    fireEvent.click(design);
-    fireEvent.click(popup);
-    await settle();
-    expect(calls("POST", "/api/v1/layouts/selected/board:reveal")).toHaveLength(1);
-
-    await open(held);
-
-    expect(design).toBeEnabled();
-    expect(popup).toBeEnabled();
-});
-
-test("the buttons come back after a refusal too", async () => {
-    await renderPage();
-    refuseWrite = 404;
-
-    fireEvent.click(fileButton("board_obs_design_path", "board_obs_reveal"));
-    await settle();
-
-    expect(fileButton("board_obs_design_path", "board_obs_reveal")).toBeEnabled();
-});
-
-test.each([
-    [403, "board_reveal_this_pc_only"],
-    [404, "board_reveal_missing"],
-    [500, "request_failed"],
-])("show in Explorer refused with %i says why", async (status, message) => {
-    await renderPage();
-    refuseWrite = status;
-
-    fireEvent.click(fileButton("board_obs_design_path", "board_obs_reveal"));
-    await settle();
-
-    expect(await screen.findByText(i18n.t(message))).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(url.value);
+    expect(url.value).toMatch(/\/layout\/scoreboard_simple\/index\.html$/);
+    delete navigator.clipboard;
 });
 
 // ── the Designer ─────────────────────────────────────────────────────────
@@ -991,22 +791,65 @@ test("a later read failing keeps what the page shows, without a word", async () 
     expect(designSelect()).toHaveTextContent("Simple");
 });
 
-test("the Board copies its design's http URL for a board, and says when to use it", async () => {
-    const writeText = jest.fn(async () => undefined);
-    Object.defineProperty(navigator, "clipboard", {
-        value: {writeText}, configurable: true});
+test("an unlisted folder is told, and the OBS URL has no separate copy button", async () => {
     await renderPage();
 
-    // A design on autona.js goes in OBS by its URL, not as a local file.
-    expect(screen.getByRole("region", {name: i18n.t("board_obs_title")}))
-        .toHaveTextContent(i18n.t("board_obs_http_note"));
     expect(screen.getByRole("region", {name: i18n.t("layout_unlisted_title")}))
         .toHaveTextContent("layout/scoreboard_broken/");
-    fireEvent.click(screen.getByRole("button",
-                                     {name: i18n.t("layout_obs_url_copy")}));
-    fireEvent.click(screen.getByRole("menuitem",
-                                     {name: i18n.t("layout_obs_url_board", {board: 3})}));
-    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(
-        /^http:\/\/127\.0\.0\.1:\d+\/layout\/[^?]+\/index\.html\?scoreboardNumber=3$/));
-    delete navigator.clipboard;
+    // The URLs are in the card; no separate copy button above the preview.
+    expect(screen.queryByRole("button", {name: /OBS 用 URL をコピー|Copy the OBS URL/}))
+        .toBeNull();
+});
+
+test.each([
+    [{format: "singles", board: 1}, null, null],
+    [{format: "team", board: 2}, 2, "board_obs_format_team"],
+    [{format: "crew", board: 3}, 3, "board_obs_format_crew"],
+])("the OBS card gives the URL of the format in force: %j", async (format, board, note) => {
+    battleFormat = format;
+    await renderPage();
+    const card = screen.getByRole("region", {name: i18n.t("board_obs_title")});
+    const design = within(card).getByRole(
+        "textbox", {name: i18n.t("board_obs_design_url")});
+    await waitFor(() => expect(design.value.endsWith(
+        board ? `?scoreboardNumber=${board}` : "index.html")).toBe(true));
+    // The winner popup's URL is the Effects page's.
+    expect(within(card).queryByRole(
+        "textbox", {name: i18n.t("effects_popup_url")})).toBeNull();
+    // No local file here: the URL is what OBS gets.
+    expect(design.value).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/layout\//);
+    // The format's note is there for team and crew only, never for singles.
+    const text = card.textContent;
+    expect(text.includes(i18n.t("board_obs_format_team")))
+        .toBe(note === "board_obs_format_team");
+    expect(text.includes(i18n.t("board_obs_format_crew")))
+        .toBe(note === "board_obs_format_crew");
+});
+
+test("the OBS card's URL is the whole address of the design's entry", async () => {
+    battleFormat = {format: "team", board: 2};
+    selected = {...SIMPLE, entry: "main.html"};
+    await renderPage();
+    const card = screen.getByRole("region", {name: i18n.t("board_obs_title")});
+    const design = within(card).getByRole(
+        "textbox", {name: i18n.t("board_obs_design_url")});
+
+    await waitFor(() => expect(design.value).toBe(
+        `http://127.0.0.1:${BACKEND_PORT}/layout/scoreboard_simple/main.html`
+        + "?scoreboardNumber=2"));
+});
+
+test("the OBS card follows the format switched in the header (the battle_format notice)", async () => {
+    await renderPage();
+    const card = screen.getByRole("region", {name: i18n.t("board_obs_title")});
+    const design = within(card).getByRole(
+        "textbox", {name: i18n.t("board_obs_design_url")});
+    await waitFor(() => expect(design.value.endsWith("index.html")).toBe(true));
+
+    // Switched on this same page: no focus or visibility change comes with it.
+    battleFormat = {format: "team", board: 2};
+    await act(async () => notice("battle_format"));
+    await waitFor(() => expect(
+        design.value.endsWith("?scoreboardNumber=2")).toBe(true));
+    expect(card).toHaveTextContent(i18n.t("board_obs_format_team"));
 });

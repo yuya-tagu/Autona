@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import i18n from "../i18n/config";
 import {ReduxState} from "../redux/store";
-import {apiErrorStatus, apiGetJson, apiPatch, apiPost, apiPut} from "../api";
+import {apiErrorStatus, apiGetJson, apiPatch, apiPut} from "../api";
 import {FeedbackProvider, showSnackbar} from "../ScoreboardPage/Feedback";
 import {usePanelShell} from "../PanelShell/context";
 import {
@@ -29,16 +29,15 @@ import {
     LayoutEntry,
     UnlistedFolder,
 } from "../CommentaryPage/SideCards";
-import {BoardFile, BoardFiles, DesignerCard, ObsFilesCard} from "./Cards";
+import {DesignerCard, ObsFilesCard} from "./Cards";
+import {useBattleFormat} from "../PanelShell/useBattleFormat";
 
 // The Board panel as a React page (ADR-005 S4s), /web/board: the scoreboard
 // design OBS shows, previewed on the picture of a game with the winner popup
 // optionally on top, the scoreboard's colours, the Designer and how to add it
 // all to OBS. Shown in the desktop app's shared web view and in a browser alike.
 // The design is read and kept through /api/v1/layouts (the selection "board":
-// scoreboards and Designer projects), the colours are the state's, and the OBS
-// files' paths have a route of their own, for this PC or the token: they name
-// the operator's account.
+// scoreboards and Designer projects) and the colours are the state's.
 //
 // Nothing tells the page that a design folder changed, so it reads the list
 // again whenever it is back: shown again, or its window has the focus again
@@ -46,11 +45,6 @@ import {BoardFile, BoardFiles, DesignerCard, ObsFilesCard} from "./Cards";
 // the way when no focus comes. A read that finds the same design leaves the
 // preview alone (its frame's key is the design); saving the design on show is
 // what the reload button loads the frames again for.
-//
-// The paths are read after the selection, and say whose they are: only the
-// design shown shows a path, and an answer for another (another client chose)
-// reads the selection again. "Show in Explorer" says which design it means, and
-// the server refuses it if that is not the one selected by now.
 
 const FEATURE = "board";
 const SELECTED = "/api/v1/layouts/selected/board";
@@ -78,9 +72,6 @@ interface Envelope<T> {
 // GET /api/v1/layouts: the list, and beside it the folders it could not list
 // (ADR-008 D3).
 type LayoutList = Envelope<LayoutEntry[]> & {unlisted?: UnlistedFolder[]};
-
-// The boards an OBS URL is copied for (?scoreboardNumber=): 1on1, teams, crew.
-const OBS_BOARDS = [1, 2, 3];
 
 function useBoardColors() {
     return useSelector((state: ReduxState) => {
@@ -129,20 +120,13 @@ function BoardContent() {
     const [loadFailed, setLoadFailed] = React.useState(false);
     const [designs, setDesigns] = React.useState<LayoutEntry[]>([]);
     const [design, setDesign] = React.useState<LayoutEntry | null>(null);
+    // The format in force: team and crew are other boards, with their own URL.
+    const battleFormat = useBattleFormat();
     const [unlisted, setUnlisted] = React.useState<UnlistedFolder[]>([]);
-    // The OBS files as read, which say for which design (`design` is not to
-    // show another's path while the new one's is on its way).
-    const [read, setRead] = React.useState<BoardFiles | null>(null);
-    const [filesNotice, setFilesNotice] = React.useState<string | null>(null);
     const [popup, setPopup] = React.useState<PopupMode>("");
     // Bumped by the reload buttons: the page's reads, and the preview's frames.
     const [loads, setLoads] = React.useState(0);
     const [previews, setPreviews] = React.useState(0);
-    // Bumped as a read of the selection ends: the paths' read comes after it,
-    // never alongside, where an answer for another design (below) could call off
-    // the read it asks for.
-    const [pathReads, setPathReads] = React.useState(0);
-    const [revealing, setRevealing] = React.useState(false);
     // The selection's writes under way and how many there were, to tell a read
     // that crossed one, whichever started first: it may have the selection of
     // before it, and the write's answer says what is selected.
@@ -186,7 +170,6 @@ function BoardContent() {
             }
             setLoadFailed(false);
             setLoaded(true);
-            setPathReads((count) => count + 1);
         }, (error) => {
             console.error(error);
             // Reading again later failing keeps what the page shows.
@@ -198,38 +181,6 @@ function BoardContent() {
             live = false;
         };
     }, [loads, reveals, focuses]);
-
-    const designId = design?.id ?? null;
-    const designEntry = design?.entry ?? null;
-    React.useEffect(() => {
-        if (!loaded) {
-            return undefined;
-        }
-        let live = true;
-        getWithRetry<Envelope<BoardFiles>>(`${SELECTED}/obs-path`, () => live)
-            .then((body) => {
-                if (live) {
-                    setFilesNotice(null);
-                    setRead(body.data);
-                    // A write's answer brings its own design.
-                    if (body.data.designId !== designId
-                            && selecting.current.underWay === 0) {
-                        setLoads((count) => count + 1);
-                    }
-                }
-            }, (error) => {
-                console.error(error);
-                if (live) {
-                    const status = apiErrorStatus(error);
-                    setRead(null);
-                    setFilesNotice(i18n.t(status === 401 || status === 403
-                        ? "board_obs_token_required" : "board_obs_load_failed"));
-                }
-            });
-        return () => {
-            live = false;
-        };
-    }, [loaded, designId, designEntry, pathReads]);
 
     const reload = React.useCallback(() => {
         setLoadFailed(false);
@@ -309,28 +260,6 @@ function BoardContent() {
         });
     }, [relistDesigns, selectDesign]);
 
-    const reveal = React.useCallback((target: BoardFile) => {
-        setRevealing(true);
-        serial(() => apiPost(`${SELECTED}:reveal`,
-                             target === "design"
-                                 ? {target, designId} : {target},
-                             WRITE_OPTIONS))
-            .catch((error: unknown) => {
-                console.error(error);
-                const status = apiErrorStatus(error);
-                showSnackbar(
-                    status === 403 ? i18n.t("board_reveal_this_pc_only")
-                        : status === 404 ? i18n.t("board_reveal_missing")
-                            : status === 409 ? i18n.t("board_reveal_changed")
-                                : i18n.t("request_failed"),
-                    "error");
-                if (status === 409) {
-                    setLoads((count) => count + 1);
-                }
-            })
-            .finally(() => setRevealing(false));
-    }, [serial, designId]);
-
     if (loadFailed) {
         return (
             <Box component="main" sx={{p: 3}}>
@@ -363,10 +292,6 @@ function BoardContent() {
     const tournamentAccent = colors.tournament?.accentColor;
     const tournament = tournamentTheme && tournamentAccent
         ? {theme: tournamentTheme, accent: tournamentAccent} : null;
-    const files = read && {
-        design: read.designId === designId ? read.design : null,
-        winnerPopup: read.winnerPopup,
-    };
     const popupLabel = i18n.t("board_popup_label");
 
     return (
@@ -391,10 +316,8 @@ function BoardContent() {
                         send={sendColors}
                     />
                     <ObsFilesCard
-                        files={files}
-                        notice={filesNotice}
-                        reveal={reveal}
-                        revealing={revealing}
+                        design={design}
+                        format={battleFormat}
                     />
                 </Stack>
             </Box>
@@ -416,7 +339,6 @@ function BoardContent() {
                     } : null}
                     reloadKey={previews}
                     unlisted={unlisted}
-                    obsBoards={OBS_BOARDS}
                     controls={
                         <Stack spacing={1}>
                             {design && (

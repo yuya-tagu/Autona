@@ -12,11 +12,14 @@
         {"panel": "result", "icon": "result.svg", "label": "app_result_settings"},
         {"panel": "top8", "icon": "bracket.svg", "label": "app_top8_display_settings"},
         {"panel": "commentary", "icon": "commentary.svg", "label": "app_commentary"},
-        {"panel": "statsPreview", "icon": "stats.svg", "label": "app_stats_display_settings"}
+        {"panel": "statsPreview", "icon": "stats.svg", "label": "app_stats_display_settings"},
+        {"panel": "effects", "icon": "eye.svg", "label": "app_effects"}
     ]},
     {"heading": "app_data", "items": [
         {"panel": "stats", "icon": "stats.svg", "label": "app_statistics"},
-        {"panel": "playerBrowser", "icon": "players.svg", "label": "app_player_list"},
+        {"panel": "playerBrowser", "icon": "players.svg", "label": "app_player_list"}
+    ]},
+    {"heading": "app_plugins_category", "items": [
         {"panel": "archive", "icon": "scissors.svg", "label": "app_archive"},
         {"panel": "plugins", "icon": "list.svg", "label": "app_plugins"}
     ]}

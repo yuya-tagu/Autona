@@ -2760,6 +2760,18 @@ def reveal_layout_folder():
     return ok()
 
 
+@api_v1.route("/layouts/folder:reveal", methods=["POST"])
+@_no_store_answers
+@write_op("layout.folder.reveal")
+def reveal_layouts_folder():
+    # Opens the layout/ folder itself in this PC's file manager (Help &
+    # Settings menu). Takes no body and no path: the folder is core's.
+    # 404 when layout/ does not exist.
+    if not WebOps.reveal_layouts_folder():
+        raise ApiError(NOT_FOUND, "no layout folder to show", 404)
+    return ok()
+
+
 # ── The archive clipper (ADR-006 A1) ──
 # The page /web/app/archive: the worker's status and the work folder, the
 # jobs (start, list, read, cancel, resume). Core's ArchiveJobService; not in

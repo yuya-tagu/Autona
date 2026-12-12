@@ -245,11 +245,12 @@
 |---------|------|------|------|
 | GET | `/layouts?kind=` | | デザイン一覧（`scoreboard` / `designer` / `commentary` / `top8` / `result` / `thumbnail`）。オーバーレイの項目は `settings.json` が `contract` を宣言していれば `contract` を持ち、フォルダ名の規約で一覧に出したが manifest に問題があった項目は `warnings: [{reason, detail}]`（`unlisted` と同じコード。`bad_settings` / `bad_block` / `unknown_kind` と、`entry` がファイル名でない `bad_entry`）を持つ（無ければキーごと無い）。`data` の隣に `unlisted`（ADR-008 D3）: 一覧に出さなかったフォルダと理由の配列 `{folder, kind, reason, detail}`。`kind` は分かれば種類・分からなければ `null`（どの `kind=` でも返る）。`reason` は `no_entry`（入口のファイルが無い）/ `bad_settings`（`settings.json` が JSON のオブジェクトでない）/ `bad_block`（`autona` ブロックがオブジェクトでない）/ `unknown_kind` / `unknown_contract` / `bad_template`（テンプレートの必須項目の不備）/ `bundled_id`（同梱テンプレートの id と同じ名前）/ `no_manifest`（ブロックもフォルダ名の接頭辞も無い。`settings.json` か `.html` があるフォルダだけ）/ `bad_entry`（`warnings` だけ）で、追加だけ。`detail` は英語の短い説明（ファイル名・受けなかった値・JSON のエラー。パスは含めない。200 文字まで）か `null`。予約フォルダ・Designer のプロジェクト（`custom/`）・作成中の作業フォルダ・同梱の非デザインのフォルダ・旧版で同梱して削除したフォルダ（自動更新は消さないので手元に残る）は出さない |
 | GET / PUT | `/layouts/selected/{kind}` | | 選択中のデザイン（`commentary` / `top8` / `board`）の取得 / 選択 |
-| GET | `/layouts/selected/board/obs-path` | PLAYERDB | OBS に指定するファイルの絶対パス |
+| GET | `/layouts/selected/board/obs-path` | PLAYERDB | OBS に指定するファイルの絶対パス。Web UI は使わない（OBS には http の URL を入れる）。API としては残る |
 | POST | `/layouts/selected/board:reveal` | THIS_PC | Board の OBS ファイルをエクスプローラで開く |
 | POST | `/layouts:create` | SHELL | 新しいデザインを作る（ADR-008 D2 / D7 R3 / R4。`kind` = `scoreboard` / `commentary` / `top8` / `thumbnail`（サムネイルのテンプレート。`layout/thumbnail_<name>/` を契約 2 のマニフェストで作る）/ `result`（リザルト画像のレイアウト。`layout/result_<name>/` を契約 2・`rows: "players"` のマニフェストで作る）・`name`（フォルダ名）・`displayName`（任意）。`layout/<接頭辞><name>/` を作成キットから作り、201 で一覧の項目を返す。拒否は `reason`: 400 `bad_kind` / `bad_name` / `bad_display_name`、409 `reserved` / `exists`、500 `kit_missing` / `write_failed` / `not_listed`） |
 | GET | `/layouts/kit/{kind}/ai-prompt` | SHELL | 作成キットの `AI_PROMPT.md`（`{kind, text}`。`kind` は `/layouts:create` と同じ。デザイン一覧の「AI 用の説明をコピー」） |
 | POST | `/layouts:reveal` | SHELL | 一覧にあるデザイン（`id`）のフォルダをエクスプローラで開く（無ければ 404） |
+| POST | `/layouts/folder:reveal` | SHELL | `layout/` フォルダをエクスプローラで開く（本文なし。Help & Settings の「レイアウトフォルダを開く」。無ければ 404） |
 | GET | `/commentary` / `/commentary/options` | | 実況の状態 / 役割・アイコン・スロットの候補 |
 | PATCH | `/commentary/{slot}` | | 実況者の欄（5 人目の表示は 409） |
 | POST | `/commentary/reorder` | | 実況者の並べ替え |
