@@ -74,8 +74,9 @@ if (view.tournament.themeColor) {
 
 #### 実況（`view.commentary`）
 
-`iconName` は Autona で選んだアイコンの名前（`"mic"`・`"megaphone"`・`"phone"`、選ばなければ `""`）。**対応する画像は `view` に無い**ので、
-アイコンを出すならこのフォルダに自前の SVG（例 `mic.svg`）を置き、`iconName` で選んで `<img src="./mic.svg">` のように使う。
+`iconName` は Autona で選んだアイコンの名前（`"mic"`・`"trophy"`・`"gamepad"` など、選ばなければ `""`）。**画像は `view` に無い**ので、
+レイアウトのフォルダから `../../assets/icons/commentary/<名前>.svg`（白の単色 SVG）を読む。色を変えるなら `<img>` でなく CSS の mask
+（`mask-image: url(...)` と `background-color`）で塗る。
 
 #### TOP 8（`view.top8`）
 
@@ -145,7 +146,7 @@ if (view.tournament.themeColor) {
 | `commentary[].sponsor` | string | `""` | 所属 |
 | `commentary[].twitter` | string | `""` | X（Twitter）のハンドル（先頭の @ は除く） |
 | `commentary[].role` | string | `""` | 役割（実況・解説など自由入力） |
-| `commentary[].iconName` | string | `""` | 役割のアイコンの名前（mic・megaphone・phone。無ければ空） |
+| `commentary[].iconName` | string | `""` | 役割のアイコンの名前（mic・trophy・gamepad など。無ければ空。画像は ../../assets/icons/commentary/<名前>.svg） |
 | `commentary[].note` | string | `""` | メモ |
 
 ### view.tournament（大会）

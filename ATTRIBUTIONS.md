@@ -102,6 +102,8 @@ React, MUI (@mui/*), Redux Toolkit, react-redux, react-router-dom, socket.io-cli
 等は MIT / Apache 2.0 等のパーミッシブライセンス。配布物（`web/build/`）に含まれる
 OSS の一覧は [licenses/npm-packages.txt](licenses/npm-packages.txt) に機械生成済み。
 
+実況の役割アイコン（`assets/icons/commentary/*.svg`）のグリフは `@mui/icons-material`（MIT）のパスを白の単色 SVG にしたもの。
+
 ---
 
 ## Python 依存（配布バイナリ同梱）

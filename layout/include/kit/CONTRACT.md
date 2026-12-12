@@ -96,7 +96,7 @@ Autona のオーバーレイ契約 1（ADR-008 D1）。layout/include/autona.js 
 | `commentary[].sponsor` | string | `""` | 所属 |
 | `commentary[].twitter` | string | `""` | X（Twitter）のハンドル（先頭の @ は除く） |
 | `commentary[].role` | string | `""` | 役割（実況・解説など自由入力） |
-| `commentary[].iconName` | string | `""` | 役割のアイコンの名前（mic・megaphone・phone。無ければ空） |
+| `commentary[].iconName` | string | `""` | 役割のアイコンの名前（mic・trophy・gamepad など。無ければ空。画像は ../../assets/icons/commentary/<名前>.svg） |
 | `commentary[].note` | string | `""` | メモ |
 
 ## view.top8（TOP 8）

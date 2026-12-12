@@ -83,13 +83,17 @@ function escapeHtml(s) {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// Icon badge glyphs, keyed by the stem stored in `icon` (same tokens as
-// core/CommentaryModel.ICONS; glyphs mirror assets/icons/*.svg).
-const ICON_SVGS = {
-  mic: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15C6.99 11.36 6.58 11 6.09 11c-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/></svg>',
-  megaphone: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg>',
-  phone: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>',
-};
+// Icon badge glyphs: `icon` holds a stem (core/CommentaryModel.ICONS); the
+// glyph is assets/icons/commentary/<stem>.svg painted through a CSS mask so
+// it takes the badge's currentColor. The URL is built here and set on the
+// element directly (a relative url() in a CSS variable resolves against the
+// wrong base).
+const ICON_STEM_PATTERN = /^[a-z0-9_]+$/;
+
+function iconUrl(stem) {
+  return new URL(
+    "../../assets/icons/commentary/" + stem + ".svg", document.baseURI).href;
+}
 
 // Legacy shapes stored the icon as role text (exact label match).
 const LEGACY_ICON_LABELS = {
@@ -103,7 +107,7 @@ function roleBadges(caster) {
   // (second line of defense): a `roles` array, and icon labels typed
   // as role text.
   let iconStem =
-    typeof caster.icon === "string" && ICON_SVGS[caster.icon]
+    typeof caster.icon === "string" && ICON_STEM_PATTERN.test(caster.icon)
       ? caster.icon : "";
   const list = Array.isArray(caster.roles)
     ? caster.roles
@@ -120,8 +124,10 @@ function roleBadges(caster) {
   }
   const badges = [];
   if (iconStem) {
+    const url = `url('${iconUrl(iconStem)}')`;
     badges.push(
-      `<span class="role-badge role-badge-icon">${ICON_SVGS[iconStem]}</span>`);
+      `<span class="role-badge role-badge-icon"><span class="role-badge-glyph" ` +
+      `style="-webkit-mask-image: ${url}; mask-image: ${url}"></span></span>`);
   }
   for (const text of texts) {
     badges.push(`<span class="role-badge">${escapeHtml(text)}</span>`);
@@ -161,7 +167,15 @@ async function renderCasters(casters) {
 
     const card = document.createElement("div");
     card.className = "caster-card";
+    // The optional lines go above the main line: the card is pinned to the
+    // bar's bottom edge, so a line added below would push every caster's
+    // name up (index.css .caster-card).
     card.innerHTML = `
+      ${twitter ? `
+        <div class="sub-line">
+          <span class="twitter">@${escapeHtml(twitter)}</span>
+        </div>` : ""}
+      ${note ? `<div class="note">${escapeHtml(note)}</div>` : ""}
       <div class="main-line">
         ${badges ? `<span class="role-badges">${badges}</span>` : ""}
         <span class="who">
@@ -169,11 +183,6 @@ async function renderCasters(casters) {
           <span class="name"></span>
         </span>
       </div>
-      ${twitter ? `
-        <div class="sub-line">
-          <span class="twitter">@${escapeHtml(twitter)}</span>
-        </div>` : ""}
-      ${note ? `<div class="note">${escapeHtml(note)}</div>` : ""}
     `;
     bar.appendChild(card);
 
