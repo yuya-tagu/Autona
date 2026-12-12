@@ -33,12 +33,59 @@ MAX_DISPLAY = 4
 ROLES = ["実況", "解説", "選手", "主催", "MC", "スタッフ"]
 
 # Icon pulldown options: stem -> Japanese label. The stem is stored in
-# state ("icon"); assets/icons/{stem}.svg on the desktop, the overlay
-# inlines the same glyph in layout/commentators/index.js.
-ICONS = {"mic": "マイク", "megaphone": "拡声器", "phone": "電話"}
+# state ("icon"); the glyph is assets/icons/commentary/{stem}.svg (white
+# single-color SVG) for both the settings page and the overlay (CSS mask).
+# Dict order = pulldown order.
+ICONS = {
+    "mic": "マイク",
+    "megaphone": "拡声器",
+    "phone": "電話",
+    "headset": "ヘッドセット",
+    "headphones": "ヘッドホン",
+    "broadcast": "放送",
+    "camera": "カメラ",
+    "tv": "テレビ",
+    "translate": "翻訳",
+    "coach": "学帽",
+    "idea": "電球",
+    "brain": "頭脳",
+    "analytics": "グラフ",
+    "chat": "吹き出し",
+    "gamepad": "ゲームパッド",
+    "controller": "コントローラー",
+    "keyboard": "キーボード",
+    "glove": "グローブ",
+    "versus": "対戦",
+    "trophy": "トロフィー",
+    "medal": "メダル",
+    "award": "認定バッジ",
+    "star": "星",
+    "flag": "旗",
+    "finish": "ゴール",
+    "fire": "炎",
+    "bolt": "稲妻",
+    "heart": "ハート",
+    "thumbsup": "いいね",
+    "smile": "笑顔",
+    "party": "クラッカー",
+    "cake": "ケーキ",
+    "rocket": "ロケット",
+    "diamond": "ダイヤ",
+    "shield": "盾",
+    "handshake": "握手",
+    "globe": "地球",
+    "music": "音符",
+    "verified": "認証",
+    "coffee": "コーヒー",
+    "paw": "肉球",
+    "person": "人",
+    "group": "グループ",
+}
 
-# Legacy shapes stored the icon as role text (exact label match).
-_ICON_LABEL_TO_STEM = {label: stem for stem, label in ICONS.items()}
+# Legacy shapes stored the icon as role text (exact label match). Fixed to
+# the original three labels on purpose: deriving it from ICONS would turn
+# a role typed as e.g. "トロフィー" into an icon.
+_ICON_LABEL_TO_STEM = {"マイク": "mic", "拡声器": "megaphone", "電話": "phone"}
 
 TEXT_FIELDS = ["name", "team", "twitter", "role", "note"]
 

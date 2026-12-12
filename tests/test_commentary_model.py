@@ -1,4 +1,7 @@
 """Unit tests for the commentary panel model (pure logic, no Qt)."""
+import json
+from pathlib import Path
+
 from src.core import CommentaryModel as model
 
 
@@ -95,6 +98,31 @@ def test_normalize_slot_migrates_legacy_roles_list():
 
 def test_icon_labels_are_not_role_candidates():
     assert not set(model.ICONS.values()) & set(model.ROLES)
+
+
+def test_every_icon_has_a_glyph_file_and_a_label_in_both_languages():
+    root = Path(__file__).resolve().parent.parent
+    folder = root / "assets" / "icons" / "commentary"
+    assert {p.stem for p in folder.glob("*.svg")} == set(model.ICONS)
+    for lang in ("ja", "en"):
+        locale = json.loads((root / "web" / "src" / "i18n" / "locales"
+                             / f"{lang}.json").read_text(encoding="utf-8"))
+        flat = locale.get("translation", locale)
+        for stem in model.ICONS:
+            assert f"commentary_icon_{stem}" in flat, (lang, stem)
+
+
+def test_only_the_original_icon_labels_move_from_role_to_icon():
+    # Old shape: the label typed as role text becomes an icon...
+    for label, stem in (("マイク", "mic"), ("拡声器", "megaphone"),
+                        ("電話", "phone")):
+        slot = model.NormalizeSlot({"role": label})
+        assert (slot["role"], slot["icon"]) == ("", stem)
+    # ...but a label added later stays a role.
+    slot = model.NormalizeSlot({"role": "トロフィー"})
+    assert (slot["role"], slot["icon"]) == ("トロフィー", "")
+    slot = model.NormalizeSlot({"roles": ["実況", "トロフィー"]})
+    assert (slot["role"], slot["icon"]) == ("実況・トロフィー", "")
 
 
 def test_normalize_state_drops_out_of_range_keys():

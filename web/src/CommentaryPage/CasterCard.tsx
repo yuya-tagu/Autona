@@ -316,6 +316,8 @@ function CasterCard({
                         label={i18n.t("commentary_icon")}
                         value={icon}
                         onChange={(event) => chooseIcon(event.target.value)}
+                        // 40+ options: scroll the menu instead of filling the screen
+                        slotProps={{select: {MenuProps: {slotProps: {paper: {sx: {maxHeight: 400}}}}}}}
                         sx={{width: NARROW, flexShrink: 0}}
                     >
                         <MenuItem value="">
@@ -325,7 +327,7 @@ function CasterCard({
                             <MenuItem key={option.id} value={option.id}>
                                 <ListItemIcon sx={{minWidth: 24}}>
                                     <img
-                                        src={`${BASE_URL}/assets/icons/${encodeURIComponent(option.id)}.svg`}
+                                        src={`${BASE_URL}/assets/icons/commentary/${encodeURIComponent(option.id)}.svg`}
                                         alt=""
                                         width={16}
                                         height={16}

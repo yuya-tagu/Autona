@@ -766,8 +766,8 @@
       "source": [
         "commentary.{I}.icon"
       ],
-      "ja": "役割のアイコンの名前（mic・megaphone・phone。無ければ空）",
-      "en": "The role icon's name (mic, megaphone, phone; empty without one)"
+      "ja": "役割のアイコンの名前（mic・trophy・gamepad など。無ければ空。画像は ../../assets/icons/commentary/<名前>.svg）",
+      "en": "The role icon's name (mic, trophy, gamepad, etc.; empty without one; image at ../../assets/icons/commentary/<name>.svg)"
     },
     {
       "key": "commentary[].note",
