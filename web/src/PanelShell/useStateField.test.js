@@ -6,9 +6,10 @@ import {
     useStateField,
 } from "./useStateField";
 
-// The input rules every React panel shares (ADR-005 S4a): the focused field
-// is not overwritten by the state, typing is sent 300 ms after the last
-// change (at once on blur), and nothing is sent while an IME composes.
+// The input rules every React panel shares (ADR-005 S4a): the field typed
+// into is not overwritten by the state while it has focus, typing is sent
+// 300 ms after the last change (at once on blur), and nothing is sent while
+// an IME composes.
 
 function Field({value, send, controls}) {
     const {pick, replace, ...props} = useStateField(value, send);
@@ -64,6 +65,52 @@ test("a state update does not overwrite the field being typed into", () => {
     setState("Someone else");
 
     expect(input).toHaveValue("Alic");
+});
+
+// The focus alone holds nothing back: a field given the focus back by a
+// closing dialog (the SCORE page's set selection, opened from the desktop's
+// hotkey) showed the round of the set loaded before until it was left.
+test("a focused field with nothing typed shows another writer's value", () => {
+    const {input, send, setState} = setup("Losers Final");
+    fireEvent.focus(input);
+
+    setState("Losers Quarter Final");
+    expect(input).toHaveValue("Losers Quarter Final");
+    setState("Winners Final");
+    expect(input).toHaveValue("Winners Final");
+
+    fireEvent.blur(input);
+    expect(send).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Winners Final");
+});
+
+test("typed into, the field holds the state back until it is left and focused afresh", () => {
+    const {input, send, setState} = setup("Alice");
+    fireEvent.focus(input);
+    type(input, "Alicia");
+    wait(STATE_FIELD_DEBOUNCE_MS);
+    setState("Alicia");
+
+    // Typed into since it got the focus: a pause is still typing.
+    setState("Bob");
+    expect(input).toHaveValue("Alicia");
+
+    fireEvent.blur(input);
+    expect(input).toHaveValue("Bob");
+    fireEvent.focus(input);
+    setState("Carol");
+    expect(input).toHaveValue("Carol");
+    expect(send.mock.calls).toEqual([["Alicia"]]);
+});
+
+test("a composition just started is not overwritten", () => {
+    const {input, setState} = setup("Alice");
+    fireEvent.focus(input);
+    fireEvent.compositionStart(input);
+
+    setState("Bob");
+
+    expect(input).toHaveValue("Alice");
 });
 
 // Another writer wins over the typing in progress (S4b review): the Qt
@@ -256,7 +303,8 @@ test("a field left without typing sends nothing and shows the state", () => {
     const {input, send, setState} = setup("Alice");
     fireEvent.focus(input);
     setState("Written elsewhere");
-    expect(input).toHaveValue("Alice");
+    // Not typed into: shown at once (the focus alone holds nothing back).
+    expect(input).toHaveValue("Written elsewhere");
 
     fireEvent.blur(input);
 
@@ -414,6 +462,24 @@ test("a send from a focused field that is never echoed falls back once the field
     expect(send).toHaveBeenCalledTimes(1);
 });
 
+// Focused again before its grace is up (a closing dialog gives the focus
+// back) and not typed into: the field falls back as an unfocused one does.
+test("a field focused again without typing falls back when its send gets no echo", async () => {
+    const send = jest.fn(() => Promise.resolve());
+    const {input} = setup("Alice", send);
+    fireEvent.focus(input);
+    type(input, "Alice ");
+    fireEvent.blur(input);
+    await act(async () => {});
+    fireEvent.focus(input);
+    expect(input).toHaveValue("Alice ");
+
+    wait(ECHO_GRACE_MS);
+
+    expect(input).toHaveValue("Alice");
+    expect(send).toHaveBeenCalledTimes(1);
+});
+
 test("a send left before its grace is up falls back when the grace ends", async () => {
     const send = jest.fn(() => Promise.resolve());
     const {input} = setup("Alice", send);
@@ -491,6 +557,18 @@ test("a picked suggestion is shown and sent at once", () => {
     // The typing it replaced is not sent after it.
     wait(STATE_FIELD_DEBOUNCE_MS);
     expect(send).toHaveBeenCalledTimes(1);
+});
+
+// A pick counts as typing: the field picked from with nothing typed first
+// (a round taken from the list) is not overwritten while it has focus.
+test("a suggestion picked without typing holds the field while it has focus", () => {
+    const {input, setState, controls} = setup("Losers Final");
+    fireEvent.focus(input);
+
+    act(() => controls.pick("Losers Quarter Final"));
+    setState("Someone else");
+
+    expect(input).toHaveValue("Losers Quarter Final");
 });
 
 test("a replacing choice drops the typing and waits for its own echo", async () => {

@@ -93,7 +93,7 @@ Autona は格闘ゲーム大会の配信支援ツール。利用シーンは 2 �
 | **R-React-6** | delta は**到着駆動**で適用する（`program_state_update` 受信ハンドラ内で `applySavedDeltas`）。サーバー側で coalesce 済みなのでクライアントのバッチは不要で、setInterval は接続遷移中に残った delta の回収用の安全網だけ。rAF は使わない（モバイルのバックグラウンドで止まる）。 |
 | **R-React-7** | テーマはダーク固定（§5.4）。 |
 | **R-React-8** | スコア ± の楽観的エコー（`web/src/ScoreboardPage/useScoreSubmit.ts`）: タップ即時にローカル表示を更新し、絶対値で `score:set` を送る。サーバーの値が一致したら pending 解除、連打は in-flight 中最新値だけ保持、失敗でサーバー値へ戻して通知、タイムアウトでサーバーが正。競合は後勝ち（R-Sync-4）なので revision の突き合わせは持たない。 |
-| **R-React-9** | 入力は確定（blur / Enter / 選択）で即送信し、送信ボタンは置かない。サーバーのエコーによる巻き戻りは「カード内にフォーカスがある間は表示欄を上書きしない」ガードで防ぐ。 |
+| **R-React-9** | 送信ボタンは置かない。スコアボード画面（`web/src/ScoreboardPage/`）は確定（blur / Enter / 選択）で即送信し、サーバーのエコーによる巻き戻りを「カード内にフォーカスがある間は表示欄を上書きしない」ガードで防ぐ。ページの入力欄（`web/src/PanelShell/useStateField.ts`）は打ち込みを 300 ms 後（blur で即時）に送り、フォーカスを得てから打ち込んだ（候補を選んだ）欄だけを離れるまで state で上書きしない。フォーカスしただけの欄は state に追従する（ダイアログが閉じてフォーカスが戻った欄に、前の値が残らないように）。 |
 | **R-React-10** | 表示トグルは `display_options.show_*`（state）が正本で、Web は `PATCH /api/v1/display-options` で書く。キーとデフォルトの正本は `src/core/StateSchema.py` の `DISPLAY_OPTIONS`。`web/src/ScoreboardPage/displayOptions.js` は言語が違う写しで、`tests/test_state_schema.py` が一致を検査する。 |
 
 ### 2.3 OBS HTML レイアウト
