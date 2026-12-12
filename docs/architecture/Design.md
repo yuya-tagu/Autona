@@ -334,7 +334,7 @@ held のボードは「反映」を押すまで配信自体が保留されるの
 | `archive` | Archive Clipper | 配信アーカイブをセットごとに区切って書き出す（§4.2.5） | `ArchiveJobService` ほか |
 | `plugins` | Plugins | プラグインの一覧・導入・設定・更新（ADR-009） | `PluginService` ほか |
 
-サイドバーのカテゴリは Scoreboard / 設定系 / 各種データ（`stats`・`playerBrowser`）/ プラグイン（`archive`・`plugins`）。OBS に入れるのは http の URL で、ローカルファイルは勧めない（OBS が `out/program_state.json` を開いたままだと Autona の書き込みが失敗し、更新が届かなくなることがある）。
+サイドバーのカテゴリは Scoreboard / 設定系 / 各種データ（`stats`・`playerBrowser`）/ プラグイン（`archive`・`plugins`）。デスクトップの共有ビューでは、導入済みのプラグイン（builtin を除く）がこの見出しの下に自動で項目として並び（`usePluginNavItems.ts`。`GET /plugins` を読み込み・focus・再表示・管理ページの読み直しで読む）、押すと管理ページでそのプラグインを開く（選択は `PluginsPage/pluginSelection.ts` のメモリ内ストアで受け渡し、URL には載せない）。ブラウザでは固定の 2 項目だけ。OBS に入れるのは http の URL で、ローカルファイルは勧めない（OBS が `out/program_state.json` を開いたままだと Autona の書き込みが失敗し、更新が届かなくなることがある）。
 
 Help & Settings から開く**メニューのページ**（サイドバーの項目ではない）: `settings`（一般・ネットワーク・言語・ホットキー）・`api`（リファレンスとテスター）・`companion`・`obs`・`about`・`assets`（ゲームアセットの追加）。メニューにはほかに「レイアウトフォルダを開く」（デスクトップのみ。`POST /layouts/folder:reveal`）がある。ナビをハイライトせず、終了時は直前のページを覚える。
 

@@ -19,6 +19,7 @@ import AppShell from "./index";
 import {MENU_PAGES, NAV_SECTIONS} from "./navTable";
 import {BUSINESS_INQUIRY_EMAIL, BUSINESS_INQUIRY_URL, DISCORD_URL} from "./externalLinks";
 import {FORMATS, gamesByName} from "./Header";
+import {setPluginSelection} from "../PluginsPage/pluginSelection";
 
 // The AppShell (ADR-005 S-final SF-5a-3): /web/app/:panel, the panel's page
 // inside the Qt main window's frame -- the navigation, the header
@@ -103,6 +104,7 @@ function freshServer() {
         games: ok(200, GAMES),
         format: {format: "singles", board: 1},
         status: ok(200, {revision: 0, jobs: []}),
+        plugins: ok(200, []),
         tournament: () => ok(202, {accepted: true,
                                    operation: "tournament.load",
                                    loadRevision: 4}),
@@ -182,6 +184,7 @@ async function openMenu(testId) {
 }
 
 beforeEach(() => {
+    setPluginSelection(null);
     server = freshServer();
     AbortSignal.timeout = () => undefined;
     global.fetch = jest.fn(async (url, init) => {
@@ -198,6 +201,8 @@ beforeEach(() => {
                         : ok(200, server.format);
                 case "/api/v1/status":
                     return server.status;
+                case "/api/v1/plugins":
+                    return server.plugins;
                 default:
                     return refuse(404, "NOT_FOUND");
             }
@@ -1496,4 +1501,112 @@ test("OK waits for the dialog's own load only; another's load running does not h
     setState({load: {status: "loading", error: "", revision: 11}});
     await settle();
     expect(okButton(dialog)).toBeEnabled();
+});
+
+// ── the installed plugins under "Plugins" ───────────────────────────────
+
+const PLUGIN_ROWS = [
+    {id: "taguyan.vodsplit", name: "Archive", badge: "builtin", has_icon: true,
+     state: "ready"},
+    {id: "acme.one", name: {en: "Acme One", ja: "エーシーエム"}, badge: "manual",
+     has_icon: true, state: "ready"},
+    {id: "acme/two", name: "Acme Two", badge: "dev", has_icon: false,
+     state: "ready"},
+];
+
+function pluginsList() {
+    const nav = screen.getByRole("navigation", {name: i18n.t("app_navigation")});
+    const list = within(nav).getAllByRole("list").find((el) =>
+        el.getAttribute("aria-labelledby") === "app-nav-app_plugins_category");
+    return within(list).getAllByRole("button");
+}
+
+function asShell() {
+    server.session = ok(200, {ticket: "ticket-1"});
+    server.plugins = ok(200, PLUGIN_ROWS);
+}
+
+test("in the desktop's window each installed plugin is an item after the fixed ones, the built-in left out", async () => {
+    asShell();
+    await renderAt("/web/app/event?lng=en");
+
+    expect(pluginsList().map((item) => item.textContent)).toEqual([
+        i18n.t("app_archive"), i18n.t("app_plugins"), "Acme One", "Acme Two"]);
+});
+
+test("a plugin item shows its icon, or the list icon when it has none", async () => {
+    asShell();
+    await renderAt("/web/app/event?lng=en");
+    const [, , one, two] = pluginsList();
+
+    expect(within(one).getByRole("presentation").getAttribute("src"))
+        .toContain("/api/v1/plugins/acme.one/icon");
+    expect(within(two).getByRole("presentation").getAttribute("src"))
+        .toContain("/assets/icons/list.svg");
+});
+
+test("outside the desktop's window the plugin items are not listed", async () => {
+    server.plugins = ok(200, PLUGIN_ROWS);
+    await renderAt("/web/app/event?lng=en");
+
+    expect(pluginsList()).toHaveLength(2);
+    expect(calls("GET", "/api/v1/plugins")).toHaveLength(0);
+});
+
+test("a list that cannot be read leaves the fixed items", async () => {
+    asShell();
+    server.plugins = refuse(500, "INTERNAL");
+    await renderAt("/web/app/event?lng=en");
+
+    expect(calls("GET", "/api/v1/plugins").length).toBeGreaterThan(0);
+    expect(pluginsList()).toHaveLength(2);
+});
+
+test("a re-read that fails keeps the rows already read", async () => {
+    asShell();
+    await renderAt("/web/app/event?lng=en");
+    expect(pluginsList()).toHaveLength(4);
+
+    server.plugins = refuse(500, "INTERNAL");
+    const before = calls("GET", "/api/v1/plugins").length;
+    act(() => {
+        window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(calls("GET", "/api/v1/plugins").length)
+        .toBeGreaterThan(before));
+    await settle();
+
+    expect(pluginsList()).toHaveLength(4);
+});
+
+test("an id with a slash is encoded in the icon's URL", async () => {
+    asShell();
+    server.plugins = ok(200, [
+        {id: "acme/two", name: "Acme Two", badge: "dev", has_icon: true,
+         state: "ready"}]);
+    await renderAt("/web/app/event?lng=en");
+    const [, , item] = pluginsList();
+
+    expect(within(item).getByRole("presentation").getAttribute("src"))
+        .toContain("/api/v1/plugins/acme%2Ftwo/icon");
+});
+
+test("a plugin item opens the plugins page highlighted, the fixed item lets it go", async () => {
+    asShell();
+    await renderAt("/web/app/event?lng=en");
+
+    fireEvent.click(screen.getByRole("button", {name: "Acme Two"}));
+    await settle();
+
+    expect(window.location.pathname).toBe("/web/app/plugins");
+    expect(screen.getByRole("button", {name: "Acme Two"}))
+        .toHaveAttribute("aria-current", "page");
+    expect(navButton("app_plugins")).not.toHaveAttribute("aria-current");
+
+    fireEvent.click(navButton("app_plugins"));
+    await settle();
+
+    expect(navButton("app_plugins")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", {name: "Acme Two"}))
+        .not.toHaveAttribute("aria-current");
 });
