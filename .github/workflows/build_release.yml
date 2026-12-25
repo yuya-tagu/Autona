@@ -1,25 +1,38 @@
-# Builds Autona and publishes a GitHub Release to the PUBLIC distribution repo
-# (yuya-tagu/Autona-releases). The in-app updater reads releases from that
-# separate repo, not from this one: the split dates from when this source repo
-# was private, and installed copies still point there now that it is public.
+# Builds the release zip on a Windows runner, checks that the app in it starts
+# (freshly unpacked, and as an update of the latest release), and uploads it as
+# a workflow artifact. Run by hand.
 #
-# Setup required before this works (one-time, by a human):
+# Publishes nothing unless `publish` is ticked. Then it also publishes the zip
+# as a GitHub Release on the PUBLIC distribution repo
+# (yuya-tagu/Autona-releases), which every installed Autona is offered as an
+# update and which posts to Discord: neither can be taken back. The in-app
+# updater reads releases from that separate repo, not from this one: the split
+# dates from when this source repo was private, and installed copies still
+# point there now that it is public.
+#
+# Setup `publish` needs (one-time, by a human):
 #   1. Create a PAT (fine-grained, repo = yuya-tagu/Autona-releases,
 #      Contents: Read and write).
 #   2. Add it to THIS repo's Actions secrets as RELEASE_REPO_TOKEN.
-#
-# NOTE: This full build+publish pipeline has not been validated in CI yet.
-#       Trigger it manually (workflow_dispatch) and confirm the produced
-#       release-windows.zip runs before relying on it. The reliable, supported
-#       path today is the local script scripts/publish_release.ps1.
+# Its release notes are only the version number: to publish with written notes,
+# download the artifact and follow .claude/release-runbook.md step 8.
 name: Build Release
 
 on:
     workflow_dispatch:
+        inputs:
+            publish:
+                description: Publish to Autona-releases (reaches every user, posts to Discord)
+                type: boolean
+                default: false
+
+permissions:
+    contents: read
 
 jobs:
     build:
         runs-on: windows-latest
+        timeout-minutes: 60
 
         steps:
             - name: Checkout repository
@@ -76,14 +89,47 @@ jobs:
 
             # gen_release.ps1 resolves the project root from its own location
             # and validates the zip it writes (validate_release_zip.ps1).
+            # Windows PowerShell 5.1, as the runbook's step 7: PowerShell 7
+            # writes a zip about 2% larger.
             - name: Package release zip
-              shell: pwsh
+              shell: powershell
               run: .\scripts\gen_release.ps1
+
+            - name: Download the latest release
+              shell: pwsh
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release download --repo yuya-tagu/Autona-releases --pattern release-windows.zip --output previous.zip
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            - name: Start the app from the zip
+              shell: powershell
+              run: .\scripts\smoke_release_zip.ps1 -PreviousZip previous.zip
+
+            - name: Upload the screenshots and logs
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@v4
+              with:
+                  name: smoke
+                  path: smoke-out
+                  if-no-files-found: ignore
+                  retention-days: 30
+
+            - name: Upload the zip
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-windows
+                  path: release-windows.zip
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 30
 
             # publish_release.ps1 re-validates the zip right before publishing
             # (release runbook step 8) and tags it v<assets/versions.json
             # program>, the version the in-app updater compares against.
             - name: Publish Release to public repo
+              if: ${{ inputs.publish }}
               shell: pwsh
               env:
                   # PAT with Contents:write on yuya-tagu/Autona-releases.

@@ -46,6 +46,9 @@ git push origin main:chore/release-v{X.Y.Z}   # 認証手順は CLAUDE.local.md 
 - 続けて `gh pr create` と `gh pr merge <PR番号> --merge --auto`（リスク区分「軽微」。[git-workflow.md](git-workflow.md) の手順 3・4）。**PR マージを待たずに手順 3 以降へ進んでよい**
   （ビルドはローカル main のバージョン更新コミットから行うため）
 
+> 手順 3〜7 は GitHub Actions の「Build Release」（既定では公開しない）でも行える。`main`（か版を上げたブランチ）で起動し、
+> artifact `release-windows` の zip を手順 8 に使う。詳細は [rules/build-and-release.md](rules/build-and-release.md) の「CI でのビルドと公開」。
+
 ### 3. Web UI をビルド（exe より先。ビルド成果物が exe に同梱される）
 
 ```powershell
