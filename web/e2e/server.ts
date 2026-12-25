@@ -40,7 +40,7 @@ export async function previewOrigin(request: APIRequestContext): Promise<string>
 }
 
 // Only the headless app (its own port and its preview listener's): the Web UI
-// and the overlays also ask Google Fonts, which a test must not depend on
+// and Designer overlays also ask Google Fonts, which a test must not depend on
 // (offline runs, slow CI networks).
 export async function keepLocal(page: Page) {
     const base = new URL(serverUrl("/"));

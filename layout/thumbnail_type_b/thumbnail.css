@@ -379,7 +379,7 @@ body {
   font-style: oblique 8deg;
   font-weight: 700;
   /* Thicken glyphs beyond Bold by stroking with the fill color
-     (LINE Seed JP has no Black/ExtraBold face) */
+     (this page loads LINE Seed JP Bold only) */
   -webkit-text-stroke: 2.5px currentColor;
   paint-order: stroke fill;
   transform-origin: center bottom;
