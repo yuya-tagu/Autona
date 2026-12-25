@@ -75,9 +75,24 @@ export function StatusLine({place}: {place: StatusPlace}) {
     const said = statusText(current);
     const total = current ? current.total : 0;
     const counted = current !== null && total > 0;
+    const region = React.useRef<HTMLDivElement>(null);
+    // The line at the bottom of the page, told to a page with a bar of its
+    // own there (SCORE's stands on it).
+    React.useLayoutEffect(() => {
+        if (place !== "bar") {
+            return undefined;
+        }
+        const {style} = document.documentElement;
+        style.setProperty("--app-status-bar",
+                          `${region.current?.offsetHeight ?? 0}px`);
+        return () => {
+            style.removeProperty("--app-status-bar");
+        };
+    }, [place, said, counted]);
     const placed = {
         footer: {pt: said ? 1 : 0},
-        corner: {position: "fixed", left: 6, bottom: 6,
+        corner: {position: "fixed", left: 6,
+                 bottom: "calc(6px + var(--page-bar-height, 0px))",
                  width: SIDEBAR_WIDTH - 12, zIndex: 1100},
         bar: {position: "sticky", bottom: 0, zIndex: 1100},
     } as const;
@@ -91,7 +106,7 @@ export function StatusLine({place}: {place: StatusPlace}) {
         ...(place === "bar" ? {borderWidth: "1px 0 0 0"} : {}),
     } : {};
     return (
-        <Box role="status" aria-label={i18n.t("app_status")}
+        <Box ref={region} role="status" aria-label={i18n.t("app_status")}
              data-testid="app-status" data-place={place}
              sx={{display: "flex", flexDirection: "column", gap: "4px",
                   ...placed[place], ...framed}}>

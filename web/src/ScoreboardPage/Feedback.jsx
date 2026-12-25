@@ -41,6 +41,10 @@ export function FeedbackProvider({children}) {
                 autoHideDuration={4000}
                 onClose={() => setSnack(null)}
                 anchorOrigin={{vertical: "bottom", horizontal: "center"}}
+                // Over a page's own bar at the bottom (SCORE's), which
+                // stands on the narrow window's status line.
+                sx={{mb: "calc(var(--page-bar-height, 0px) + "
+                    + "var(--app-status-bar, 0px))"}}
             >
                 {snack ? (
                     <Alert

@@ -16,8 +16,10 @@ import {
     RadioGroup,
     Stack,
     TextField,
+    Theme,
     Typography,
 } from "@mui/material";
+import type {SystemStyleObject} from "@mui/system";
 import i18n from "../i18n/config";
 import {BASE_URL} from "../env";
 import {useStateChoice} from "../PanelShell/useStateChoice";
@@ -375,17 +377,24 @@ export function parseRange(text: string, min: number, max: number): number | nul
 // not drawn either, and is looked at when the last one is.
 export const SPIN_SEND_MS = 300;
 
+// `labelHidden`: the label is the field's name only, not drawn (what stands
+// around the field says it). `buttons` false: a `step` without the pair of
+// buttons in the field (the SCORE page's scores have their own +1 / -1).
 export function RangeField({label, value, range, send, percent = true,
-                            width = 150, step, readOnly, emptyAs}: {
+                            width = 150, step, readOnly, emptyAs,
+                            labelHidden, buttons = true, sx}: {
     label: string;
     value: number;
     range: [number, number];
     send: (value: number) => Promise<unknown>;
     percent?: boolean;
-    width?: number;
+    width?: number | string;
     step?: number;
     readOnly?: boolean;
     emptyAs?: number;
+    labelHidden?: boolean;
+    buttons?: boolean;
+    sx?: SystemStyleObject<Theme>;
 }) {
     const [min, max] = range;
     const shown = (number: number) => (
@@ -605,16 +614,17 @@ export function RangeField({label, value, range, send, percent = true,
     return (
         <TextField
             size="small"
-            label={label}
+            label={labelHidden ? undefined : label}
             error={invalid}
             helperText={percent ? i18n.t("thumbnail_range", {min, max})
                 : undefined}
             inputRef={setInput}
             slotProps={{
-                htmlInput: {inputMode: "numeric", readOnly},
+                htmlInput: {inputMode: "numeric", readOnly,
+                            "aria-label": labelHidden ? label : undefined},
                 input: percent ? {endAdornment:
                     <InputAdornment position="end">%</InputAdornment>}
-                    : step ? {endAdornment:
+                    : step && buttons ? {endAdornment:
                         <SpinAdornment
                             label={label}
                             onStep={stepBy}
@@ -668,7 +678,8 @@ export function RangeField({label, value, range, send, percent = true,
                     edited.current = true;
                 }
             }}
-            sx={{width, flexShrink: 0, ...(step ? spinFieldSx(movable) : {})}}
+            sx={[{width, flexShrink: 0, ...(step ? spinFieldSx(movable) : {})},
+                 sx ?? {}]}
         />
     );
 }

@@ -116,8 +116,8 @@ test("a format switched elsewhere switches the board shown", async ({page, reque
     await setFormat(request, "team");
     await expect(page.getByRole("textbox", {name: "Players per team"}))
         .toBeVisible();
-    await expect(page.getByRole("heading", {name: "Team 1", exact: true}))
-        .toBeVisible();
+    await expect(page.getByRole("region", {name: "Team 1", exact: true})
+        .getByRole("heading", {name: "Team 1"})).toBeVisible();
 
     await setFormat(request, "crew");
     await expect(page.getByRole("textbox", {name: "Members", exact: true}))
@@ -125,7 +125,7 @@ test("a format switched elsewhere switches the board shown", async ({page, reque
     await expect(page.getByRole("button", {name: "Reset stocks"})).toBeVisible();
 });
 
-// ── the Qt SCORE's arrangement, at the widths the desktop's view takes ──
+// ── the arrangement, at the widths the desktop's view takes ──
 
 type Box = {x: number; y: number; width: number; height: number};
 
@@ -144,51 +144,132 @@ async function noSideScroll(page: Page) {
         - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 }
 
+const inside = (inner: Box, outer: Box) => {
+    expect(inner.x).toBeGreaterThanOrEqual(outer.x - 1);
+    expect(inner.y).toBeGreaterThanOrEqual(outer.y - 1);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width + 1);
+    expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height + 1);
+};
+
+const STEPS = ["Team 1 score +1", "Team 1 score -1",
+               "Team 2 score +1", "Team 2 score -1"];
+
+// +1, -1 and the scores: one height, the other fields'.
+async function evenScores(page: Page, width: number) {
+    const height = (await boxOf(page.getByRole("combobox", {name: "1P player name"})
+        .locator("xpath=ancestor::*[contains(@class, 'MuiInputBase-root')][1]")))
+        .height;
+    for (const name of STEPS) {
+        const button = await boxOf(page.getByRole("button", {name, exact: true}));
+        expect(Math.abs(button.height - height)).toBeLessThan(0.5);
+        expect(button.width).toBeGreaterThanOrEqual(38);
+        expect(button.x + button.width).toBeLessThanOrEqual(width);
+    }
+    for (const name of ["Team 1 score", "Team 2 score"]) {
+        const field = await boxOf(page.getByRole("textbox", {name, exact: true})
+            .locator("xpath=.."));
+        expect(Math.abs(field.height - height)).toBeLessThan(0.5);
+        expect(field.width).toBeGreaterThanOrEqual(38);
+    }
+}
+
 for (const width of [600, 657, 1024, 1400]) {
-    test(`at ${width}px the teams side by side, the score box under them`, async ({page}) => {
-        await page.setViewportSize({width, height: 1000});
+    test(`at ${width}px BEST OF and the scores are between the teams`, async ({page}) => {
+        await page.setViewportSize({width, height: 640});
         await page.goto(serverUrl("/web/scoreboard"));
 
         const team1 = await boxOf(region(page, "Team 1"));
         const team2 = await boxOf(region(page, "Team 2"));
+        const bestOf = await boxOf(page.getByRole("group", {name: "BEST OF"}));
         const score = await boxOf(region(page, "Score"));
-        // Side by side, team 1 on the left.
+        // One row: team 1, the middle, team 2.
         expect(Math.abs(team1.y - team2.y)).toBeLessThan(2);
-        expect(team2.x).toBeGreaterThanOrEqual(team1.x + team1.width - 1);
-        // The score box under both, across both.
-        expect(score.y).toBeGreaterThanOrEqual(
-            Math.max(team1.y + team1.height, team2.y + team2.height) - 1);
-        expect(score.x).toBeLessThanOrEqual(team1.x + 1);
-        expect(score.x + score.width).toBeGreaterThanOrEqual(
-            team2.x + team2.width - 1);
-        // Its +1 / -1 and the typed score whole and usable.
-        for (const name of ["Team 1 score +1", "Team 1 score -1",
-                            "Team 2 score +1", "Team 2 score -1"]) {
-            const button = await boxOf(page.getByRole("button", {name, exact: true}));
-            expect(button.width).toBeGreaterThanOrEqual(40);
-            expect(button.x + button.width).toBeLessThanOrEqual(width);
+        for (const middle of [bestOf, score]) {
+            expect(middle.x).toBeGreaterThanOrEqual(team1.x + team1.width - 1);
+            expect(middle.x + middle.width).toBeLessThanOrEqual(team2.x + 1);
         }
-        for (const name of ["Team 1 score", "Team 2 score"]) {
-            const field = await boxOf(page.getByRole("textbox", {name, exact: true}));
-            expect(field.width).toBeGreaterThanOrEqual(60);
-        }
-        // Then the reset, at the bottom.
-        const reset = await boxOf(page.getByRole("button", {name: "Reset all inputs"}));
-        expect(reset.y).toBeGreaterThanOrEqual(score.y + score.height - 1);
+        expect(score.y).toBeGreaterThanOrEqual(bestOf.y + bestOf.height - 1);
+        await evenScores(page, width);
+        // The match is worked without scrolling.
+        inside(await boxOf(region(page, "Match")), {x: 0, y: 0, width, height: 640});
         await noSideScroll(page);
     });
 }
 
-test("the desktop groups discard with reset and restores the published inputs", async ({page}) => {
+// The smallest window (480 x 640) has the app's own bar over the page.
+test("in the smallest window BEST OF takes one line and the match fits", async ({page}) => {
+    const window = {x: 0, y: 0, width: 480, height: 640};
+    await page.setViewportSize({width: 480, height: 640});
+    await page.goto(serverUrl("/web/app/scoreboard"));
+
+    const label = await boxOf(page.getByText("BEST OF", {exact: true}));
+    const choices = await boxOf(page.getByRole("group", {name: "BEST OF"}));
+    const status = await boxOf(page.getByTestId("score-best-of-status"));
+    const middle = (box: Box) => box.y + box.height / 2;
+    expect(Math.abs(middle(label) - middle(choices))).toBeLessThan(2);
+    expect(Math.abs(middle(status) - middle(choices))).toBeLessThan(2);
+    // The teams one under the other, each score beside its player.
+    const team1 = await boxOf(region(page, "Team 1"));
+    const team2 = await boxOf(region(page, "Team 2"));
+    expect(team2.y).toBeGreaterThanOrEqual(team1.y + team1.height - 1);
+    for (const [team, column] of [[1, team1], [2, team2]] as const) {
+        const up = await boxOf(page.getByRole(
+            "button", {name: `Team ${team} score +1`, exact: true}));
+        expect(up.x).toBeGreaterThanOrEqual(column.x + column.width - 1);
+        expect(up.y).toBeGreaterThanOrEqual(column.y - 1);
+        expect(up.y + up.height).toBeLessThanOrEqual(column.y + column.height + 1);
+    }
+    await evenScores(page, 480);
+    inside(await boxOf(region(page, "Match")), window);
+    await noSideScroll(page);
+
+    // The preparation: the same fields, the note where nothing scrolls it out.
+    await page.getByRole("tab", {name: "Prepare next match"}).click();
+    await expect(region(page, "Score")).toHaveCount(0);
+    inside(await boxOf(region(page, "Preparing the next match")), window);
+    inside(await boxOf(region(page, "Match")), window);
+    await noSideScroll(page);
+});
+
+test("the length of a match is chosen with one press and reaches the state", async ({page, request}) => {
+    const bestOf = async () => (await (await request.get(
+        serverUrl("/api/v1/scoreboards/1"))).json()).data?.best_of;
+    const before = await bestOf();
+    try {
+        await request.patch(serverUrl("/api/v1/scoreboards/1/match"),
+                            {data: {bestOf: 0}});
+        await page.goto(serverUrl("/web/scoreboard"));
+        const status = page.getByTestId("score-best-of-status");
+        await expect(status).toHaveText("Not set");
+        await page.getByRole("button", {name: "BEST OF 5", exact: true}).click();
+        await expect.poll(bestOf).toBe(5);
+        await expect(status).toHaveText("First to 3");
+
+        await page.getByRole("button", {name: "Other BEST OF"}).click();
+        await page.getByRole("textbox", {name: "Other BEST OF"}).fill("7");
+        await page.keyboard.press("Enter");
+        await expect.poll(bestOf).toBe(7);
+        await expect(status).toHaveText("First to 4");
+    } finally {
+        await request.patch(serverUrl("/api/v1/scoreboards/1/match"),
+                            {data: {bestOf: before ?? 0}});
+    }
+});
+
+test("the desktop's bar stays in the window; discard restores the published inputs", async ({page, request}) => {
     // The headless server publishes immediately. Model the desktop's held
     // inputs here, and exercise the actual discard route and built UI.
     let dirty = true;
+    const setBestOf = (bestOf: number) => request.patch(
+        serverUrl("/api/v1/scoreboards/1/match"), {data: {bestOf}});
+    expect((await setBestOf(3)).ok()).toBe(true);
     await page.route("**/api/v1/scoreboards/1/pending", async (route) => {
         const response = await route.fetch();
         const json = await response.json();
         Object.assign(json.data, {held: true, dirty});
         const right = json.data.board.team["2"];
         right.score = dirty ? 2 : 1;
+        json.data.board.best_of = dirty ? 5 : 3;
         right.player["1"].name = dirty ? "" : "Bob";
         await route.fulfill({response, json});
     });
@@ -204,33 +285,28 @@ test("the desktop groups discard with reset and restores the published inputs", 
     const score = page.getByRole("textbox", {name: "チーム2のスコア"});
     await expect(tag).toHaveValue("");
     await expect(score).toHaveValue("2");
-    for (const width of [600, 1024]) {
-        await page.setViewportSize({width, height: 1000});
-        const reset = await boxOf(page.getByRole("button", {name: "すべての入力値をリセット"}));
+    for (const [width, height] of [[480, 640], [640, 560], [1096, 720]]) {
+        await page.setViewportSize({width, height});
         const undo = await boxOf(discard);
         const publish = await boxOf(apply);
-        expect(Math.abs(reset.y - undo.y)).toBeLessThan(2);
-        expect(undo.x - reset.x - reset.width).toBeCloseTo(8, 0);
-        expect(publish.x - undo.x - undo.width).toBeGreaterThan(8);
+        expect(Math.abs(publish.y - undo.y)).toBeLessThan(2);
+        expect(publish.x).toBeGreaterThanOrEqual(undo.x + undo.width);
+        inside(publish, {x: 0, y: 0, width, height});
         await noSideScroll(page);
     }
+    // BEST OF, not on the stream yet, has another frame than once it is.
+    await expect(page.getByRole("button", {name: "BEST OF 5"}))
+        .toHaveAttribute("aria-pressed", "true");
+    const frame = () => page.getByRole("button", {name: "BEST OF 3"}).evaluate(
+        (button) => getComputedStyle(button).borderTopColor);
+    const waiting = await frame();
     await discard.click();
     await expect(tag).toHaveValue("Bob");
     await expect(score).toHaveValue("1");
+    await expect.poll(frame).not.toBe(waiting);
+    await setBestOf(0);
     await expect(discard).toBeDisabled();
     await expect(apply).toBeDisabled();
-});
-
-test("narrower than 600px the teams are stacked", async ({page}) => {
-    await page.setViewportSize({width: 400, height: 1000});
-    await page.goto(serverUrl("/web/scoreboard"));
-
-    const team1 = await boxOf(region(page, "Team 1"));
-    const team2 = await boxOf(region(page, "Team 2"));
-    const score = await boxOf(region(page, "Score"));
-    expect(team2.y).toBeGreaterThanOrEqual(team1.y + team1.height - 1);
-    expect(score.y).toBeGreaterThanOrEqual(team2.y + team2.height - 1);
-    await noSideScroll(page);
 });
 
 async function playersOnBoard2(request: APIRequestContext) {
@@ -270,8 +346,8 @@ test("a team of three keeps two columns, its cards stacked in its own", async ({
             }
         }
         const score = await boxOf(region(page, "Score"));
-        expect(score.y).toBeGreaterThanOrEqual(
-            Math.max(team1.y + team1.height, team2.y + team2.height) - 1);
+        expect(score.x).toBeGreaterThanOrEqual(team1.x + team1.width - 1);
+        expect(score.x + score.width).toBeLessThanOrEqual(team2.x + 1);
         await noSideScroll(page);
     } finally {
         await setPlayers(request, before);
@@ -325,9 +401,9 @@ test("as the desktop's view opens it: in its language", async ({page}) => {
     await page.goto(serverUrl("/web/scoreboard?desktop=1&lng=ja"));
 
     await expect(page.getByRole("combobox", {name: "1Pプレイヤー名"})).toBeVisible();
-    await expect(page.getByRole("heading", {name: "スコアボード", exact: true}))
-        .toBeVisible();
-    await expect(page.getByRole("button", {name: "ブラウザ版を開く"})).toBeVisible();
+    await expect(page.getByRole("tab", {name: "試合中"})).toBeVisible();
+    await page.getByRole("button", {name: "その他", exact: true}).click();
+    await expect(page.getByRole("menuitem", {name: "ブラウザ版を開く"})).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
     await expect(page).toHaveTitle("Autona スコアボード入力");
 });

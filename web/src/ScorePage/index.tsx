@@ -6,15 +6,23 @@ import {
     Box,
     Button,
     Card,
-    CardContent,
     Checkbox,
     CircularProgress,
+    Collapse,
     FormControlLabel,
+    Menu,
+    MenuItem,
     Stack,
     Switch,
+    Tab,
+    Tabs,
     Tooltip,
     Typography,
+    useMediaQuery,
+    useTheme,
 } from "@mui/material";
+import {visuallyHidden} from "@mui/utils";
+import {ExpandMore, SwapHoriz} from "@mui/icons-material";
 import i18n from "../i18n/config";
 import {ReduxState, autonaStore} from "../redux/store";
 import {
@@ -51,6 +59,7 @@ import {useCharacters} from "../Top8Page";
 import {
     CharacterSent,
     CrewTeamCard,
+    ExpandButton,
     Fields,
     MEMBER_RANGE,
     MatchField,
@@ -59,7 +68,6 @@ import {
     PlayerCard,
     PlayerFieldsSent,
     PostMissingDialog,
-    ScorePanel,
     StateLine,
     TeamCard,
     count,
@@ -68,6 +76,14 @@ import {
     numbered,
     text,
 } from "./Cards";
+import {
+    BestOfField,
+    PreparePanel,
+    ScorePanel,
+    ScoreTab,
+    readTab,
+    saveTab,
+} from "./Match";
 import {
     FollowRow,
     Poll,
@@ -78,9 +94,11 @@ import {
 } from "./SetSelection";
 
 // The SCORE page (スコアボード入力, ADR-005 S4aa), /web/scoreboard: the board
-// of the battle format in force, as the Qt SCORE panel shows it -- the match
-// bar, the teams and their player cards, the score, the crew board's crews --
-// with its 反映 and its X post. Shown in the desktop app's shared web view and
+// of the battle format in force -- the match bar, the teams and their player
+// cards with BEST OF and the scores between them, the crew board's crews --
+// with its 反映 (a bar at the window's bottom) and its X post. Boards 1/2 are
+// shown on two tabs, the same page but for the scores: preparing the next
+// match, a note stands in their place. Shown in the desktop app's shared web view and
 // in a browser alike. It writes through /api/v1 only, one write at a time
 // (useSerialRequests), and draws:
 //
@@ -111,6 +129,10 @@ import {
 // the game its list was read for), a name candidate as its database key.
 
 export const POST_READ_DEBOUNCE_MS = 300;
+// The bar at the window's bottom.
+const BAR_HEIGHT = 44;
+// How much wider than sm the page is where a character is picked in the card.
+const ROOMY_MORE = 90;
 const X_POST_URL = "https://twitter.com/intent/tweet?text=";
 // The page's own code for a :load whose slot the board does not have.
 const NO_SLOT = "NO_SLOT";
@@ -384,6 +406,11 @@ function ScoreContent() {
     const [confirmingReset, setConfirmingReset] = React.useState(false);
     const [inputVersion, resetInputs] = React.useReducer((n) => n + 1, 0);
     const discarding = React.useRef<number | null>(null);
+    const [tab, setTab] = React.useState<ScoreTab>(readTab);
+    const chooseTab = React.useCallback((next: ScoreTab) => {
+        saveTab(next);
+        setTab(next);
+    }, []);
     const [setsOpen, setSetsOpen] = React.useState(false);
     const [stationsOpen, setStationsOpen] = React.useState(false);
     // The desktop asked for board `board`'s set selection (S4ab-2) when
@@ -393,10 +420,14 @@ function ScoreContent() {
     // How many reads of the format have ended (answered or failed).
     const [formatReads, setFormatReads] = React.useState(0);
     const formatReadsRef = React.useRef(0);
-    // What board `board` follows, as read at `at` (Date.now()).
+    // What board `board` follows, as read at `at` (Date.now()); `bestOfKept`:
+    // the set length the set loaded last left as it was, having none.
     const [follow, setFollow] = React.useState<{board: number;
                                                 poll: Poll | null;
+                                                bestOfKept: unknown;
                                                 at: number} | null>(null);
+    // The operator chose this set's length (or confirmed the kept one).
+    const [lengthChosen, setLengthChosen] = React.useState(false);
 
     // A refusal for want of the access token is told once: every write
     // after it is refused too.
@@ -532,6 +563,7 @@ function ScoreContent() {
     const readFollow = useNoticedRead<unknown>(
         held12 ? `/api/v1/scoreboards/${board}/follow` : null,
         (data) => setFollow({board: boardRef.current, poll: readPoll(data),
+                             bestOfKept: fields(data).bestOfKept,
                              at: Date.now()}),
         // The row stays as last read (READ: no token is asked for).
         (error) => console.error(error));
@@ -664,6 +696,11 @@ function ScoreContent() {
     const drawn = held ? pending!.data
         : released?.board === board && released.state === published
             ? released.data : fields(published);
+    // Another set (or board): its length is another question.
+    const drawnSet = text(drawn.set_id);
+    React.useEffect(() => {
+        setLengthChosen(false);
+    }, [board, drawnSet]);
     // Not for long: the state may have had them before the answer came.
     React.useEffect(() => {
         if (!released) {
@@ -723,6 +760,29 @@ function ScoreContent() {
         setSetsOpen(true);
     }, [askedSets, shown, formatReads, board, setsOffered, loadFailed,
         pendingNeverRead]);
+
+    // ── the page's own height ──
+
+    // The bar at the bottom, told to what floats over the page (AppShell's
+    // status box, the snackbars): they stand above it.
+    const barShown = shown && board !== 3 && applyShown;
+    React.useEffect(() => {
+        if (!barShown) {
+            return undefined;
+        }
+        const {style} = document.documentElement;
+        style.setProperty("--page-bar-height", `${BAR_HEIGHT}px`);
+        // A field the focus moves to is scrolled clear of it.
+        style.scrollPaddingBottom = `${BAR_HEIGHT + 8}px`;
+        return () => {
+            style.removeProperty("--page-bar-height");
+            style.scrollPaddingBottom = "";
+        };
+    }, [barShown]);
+    // Room in a team's column to pick the character over the details.
+    const theme = useTheme();
+    const roomy = useMediaQuery(theme.breakpoints.up(
+        theme.breakpoints.values.sm + ROOMY_MORE));
 
     // ── the X post's text, read ahead ──
 
@@ -987,6 +1047,14 @@ function ScoreContent() {
         leaveField();
         run(() => apiPost(`/api/v1/scoreboards/${n}:apply`, {}, WRITE_OPTIONS));
     }, [run]);
+    // From the preparation to the match, once what waits is applied (the
+    // field being typed included). Asked whether or not `dirty` is told yet:
+    // with nothing waiting :apply does nothing.
+    const startMatch = React.useCallback(() => {
+        leaveField();
+        write(() => apiPost(`${boardPath}:apply`, {}, WRITE_OPTIONS))
+            .then(() => chooseTab("live"), () => undefined);
+    }, [boardPath, chooseTab, write]);
     const discardChanges = React.useCallback(() => {
         if (discarding.current === board) {
             return;
@@ -1225,8 +1293,6 @@ function ScoreContent() {
         );
     }
 
-    const tournamentName = text(tournament?.tournamentName);
-    const eventName = text(tournament?.eventName);
     // Boards 1/2 other than the one shown (both, on the crew board) with
     // edits waiting, as their notices told: offered to apply.
     const otherDirty = [1, 2].filter((n) => n !== board
@@ -1238,27 +1304,228 @@ function ScoreContent() {
     // more than one player in team 1.
     const named = board === 2 || slots1.length > 1;
     const crewMembers = count(team1.memberNum, 1);
+    const preparing = tab === "prepare";
+    const bestOf = count(drawn.best_of);
 
-    const playerCards = (team: number, data: Fields, slots: string[]) =>
-        slots.map((slot) => (
-            <PlayerCard
-                key={`${board}-${team}-${slot}`}
-                team={team}
-                slot={Number(slot)}
-                slots={slots.length}
-                player={fields(fields(data.player)[slot])}
-                showSponsor={showSponsor}
-                players={players}
-                characters={characters}
-                game={codename}
-                actions={actions}
-            />
-        ));
+    // What a held board has and the stream does not is marked. Nothing to
+    // compare with (not held, or nothing published yet): nothing is.
+    const known = held && published ? fields(published) : null;
+    const changed = (key: string) => known !== null
+        && text(drawn[key]) !== text(known[key]);
+    const knownTeam = (team: number) => (known === null ? null
+        : fields(fields(known.team)[String(team)]));
+    const scoreChanged = (team: number) => {
+        const shownTeam = knownTeam(team);
+        return shownTeam !== null && count(shownTeam.score) !== scores[team - 1];
+    };
+
+    // The set loaded brought no length: the board has the match before's,
+    // until it is chosen, or this match is under way (a held board: applied;
+    // else: has a score).
+    const bestOfKept = follow?.board === board && bestOf > 0
+        && follow.bestOfKept === bestOf && !lengthChosen
+        && (held ? text(fields(published).set_id) !== text(drawn.set_id)
+            : scores[0] + scores[1] === 0);
+
+    const teamColumn = (team: number, data: Fields, slots: string[]) => {
+        const shownTeam = knownTeam(team);
+        return (
+            <TeamCard team={team} data={data} published={shownTeam}
+                      label={board === 2} named={named} sendName={sendTeamName}
+                      sendLosers={sendLosers}>
+                {slots.map((slot) => (
+                    <PlayerCard
+                        key={`${board}-${team}-${slot}`}
+                        team={team}
+                        slot={Number(slot)}
+                        slots={slots.length}
+                        player={fields(fields(data.player)[slot])}
+                        published={shownTeam === null ? null
+                            : fields(fields(shownTeam.player)[slot])}
+                        showSponsor={showSponsor}
+                        picksOutside={roomy && slots.length === 1}
+                        players={players}
+                        characters={characters}
+                        game={codename}
+                        actions={actions}
+                    />
+                ))}
+            </TeamCard>
+        );
+    };
+
+    const matchCard = (
+        <Card variant="outlined" component="section"
+              aria-label={i18n.t("score_matchup")} data-testid="score-match"
+              sx={{
+                  p: 1.25,
+                  display: "grid", columnGap: {xs: 1, sm: 1.5}, rowGap: 1,
+                  // From sm (600 px) up the teams side by side, what decides
+                  // the match between them. Below, one under the other: each
+                  // score beside its player, or (several players a team) both
+                  // over the teams.
+                  gridTemplateColumns: {
+                      xs: preparing ? "minmax(0, 1fr)"
+                          : named ? "minmax(0, 1fr) minmax(0, 1fr)"
+                          : "minmax(0, 1fr) 132px",
+                      sm: "minmax(0, 1fr) 188px minmax(0, 1fr)",
+                  },
+                  gridTemplateAreas: {
+                      xs: preparing
+                          ? '"middle" "bo" "team1" "team2" "tools"'
+                          : named
+                          ? '"bo bo" "s1 s2" "tools tools" "team1 team1" "team2 team2"'
+                          : '"bo bo" "team1 s1" "team2 s2" "tools tools"',
+                      sm: '"team1 bo team2" "team1 middle team2" "team1 tools team2"',
+                  },
+                  gridTemplateRows: {sm: "auto auto 1fr"},
+              }}>
+            <BestOfField value={bestOf} kept={bestOfKept}
+                         changed={known !== null
+                             && count(known.best_of) !== bestOf}
+                         onConfirm={() => setLengthChosen(true)}
+                         send={sendBestOf}/>
+            {teamColumn(1, team1, slots1)}
+            {teamColumn(2, team2, slots2)}
+            {preparing ? (
+                <PreparePanel held={held} direct={!held && !tokenRefused}
+                              scores={scores} onStart={startMatch}/>
+            ) : (
+                <ScorePanel
+                    scores={scores}
+                    changed={[scoreChanged(1), scoreChanged(2)]}
+                    bestOf={bestOf}
+                    beside={!named}
+                    adjust={adjust}
+                    set={setScore}
+                />
+            )}
+            <Stack direction={{xs: "row", sm: "column"}} spacing={1}
+                   useFlexGap flexWrap={{xs: "wrap", sm: "nowrap"}}
+                   sx={{gridArea: "tools"}}>
+                <Button variant="outlined" size="small" startIcon={<SwapHoriz/>}
+                        sx={{flex: {xs: 1, sm: "none"}, whiteSpace: "nowrap"}}
+                        onClick={swap}>
+                    {i18n.t("score_swap")}
+                </Button>
+                <Button variant="outlined" size="small"
+                        sx={{flex: {xs: 1, sm: "none"}, whiteSpace: "nowrap"}}
+                        onClick={resetScore}>
+                    {i18n.t("score_score_reset")}
+                </Button>
+                {board === 2 && (
+                    <RangeField
+                        label={i18n.t("score_players_per_team")}
+                        value={perTeam}
+                        range={[0, 99]}
+                        percent={false}
+                        step={1}
+                        width="100%"
+                        send={sendPlayers}
+                        sx={{mt: 0.5}}
+                    />
+                )}
+            </Stack>
+        </Card>
+    );
+
+    const crewCards = (
+        <>
+            <Stack direction="row" spacing={1} alignItems="center"
+                   flexWrap="wrap" useFlexGap sx={{pt: 0.5}}>
+                <RangeField
+                    label={i18n.t("score_members")}
+                    value={crewMembers}
+                    range={MEMBER_RANGE}
+                    percent={false}
+                    step={1}
+                    width={120}
+                    send={sendPlayers}
+                />
+                <Box sx={{flex: 1}}/>
+                <Button variant="outlined" size="small" onClick={resetScore}>
+                    {i18n.t("score_reset_stocks")}
+                </Button>
+                <Button variant="outlined" size="small" startIcon={<SwapHoriz/>}
+                        onClick={swap}>
+                    {i18n.t("score_swap")}
+                </Button>
+            </Stack>
+            <Stack direction={{xs: "column", sm: "row"}} spacing={1}>
+                {[team1, team2].map((data, index) => (
+                    <CrewTeamCard
+                        key={index + 1}
+                        team={index + 1}
+                        data={data}
+                        members={crewMembers}
+                        sendName={sendTeamName}
+                        sendColor={sendColor}
+                        sendMember={sendMember}
+                    />
+                ))}
+            </Stack>
+        </>
+    );
 
     const page = (
-        <Box component="main" sx={{p: 2, bgcolor: "background.default",
-                                   minHeight: "100vh"}}>
-            <Stack key={inputVersion} spacing={2}>
+        <Box component="main" sx={{
+            display: "flex", flexDirection: "column",
+            bgcolor: "background.default",
+            minHeight: "calc(100vh - var(--app-top-bar, 0px))",
+        }}>
+            <Stack key={inputVersion} spacing={1} sx={{flex: 1, p: 1}}>
+                {/* Clear of the button that brings a hidden sidebar back. */}
+                <Stack direction="row" alignItems="center" spacing={1}
+                       sx={{minHeight: 34, pl: "var(--app-corner, 0px)"}}>
+                    {board === 3 ? (
+                        <Typography variant="h6" component="h2" sx={{flex: 1}}>
+                            {i18n.t("score_section")}
+                        </Typography>
+                    ) : (
+                        <>
+                        {/* The tabs stand where the heading does. */}
+                        <Box component="h2" sx={visuallyHidden}>
+                            {i18n.t("score_section")}
+                        </Box>
+                        <Tabs value={tab}
+                              onChange={(_event, next: ScoreTab) =>
+                                  chooseTab(next)}
+                              aria-label={i18n.t("score_tabs")}
+                              sx={{flex: 1, minHeight: 34, minWidth: 0,
+                                   "& .MuiTab-root": {
+                                       minHeight: 34, py: 0, px: 1.5,
+                                       fontSize: 13, letterSpacing: 0,
+                                       textTransform: "none",
+                                       color: "text.secondary",
+                                       "&.Mui-selected": {color: "text.primary"},
+                                   }}}>
+                            <Tab value="prepare" id="score-tab-prepare"
+                                 aria-controls="score-tabpanel"
+                                 label={i18n.t("score_tab_prepare")}/>
+                            <Tab value="live" id="score-tab-live"
+                                 aria-controls="score-tabpanel"
+                                 label={i18n.t("score_tab_live")}/>
+                        </Tabs>
+                        </>
+                    )}
+                    <MoreMenu
+                        items={[
+                            {key: "score_post", onPick: postToX,
+                             disabled: postState !== "ready" || making},
+                            ...(desktop && board !== 3
+                                ? [{key: "score_open_browser",
+                                    onPick: () => {
+                                        window.open(board === 2 ? "/team"
+                                            : "/scoreboard",
+                                            "_blank", "noopener");
+                                    }}] : []),
+                            ...(board !== 3
+                                ? [{key: "score_reset_all", danger: true,
+                                    onPick: () => setConfirmingReset(true)}]
+                                : []),
+                        ]}
+                    />
+                </Stack>
                 {otherDirty.map((other) => (
                     <Alert
                         key={other}
@@ -1287,260 +1554,159 @@ function ScoreContent() {
                         {i18n.t("score_pending_failed")}
                     </Alert>
                 )}
+                {postState === "token" && (
+                    <Typography variant="body2" color="text.secondary">
+                        {i18n.t("score_post_token")}
+                    </Typography>
+                )}
+                {postState === "failed" && (
+                    <Alert
+                        severity="warning"
+                        action={
+                            <Button color="inherit" size="small"
+                                    onClick={readPostAgain}>
+                                {i18n.t("score_post_retry")}
+                            </Button>
+                        }
+                    >
+                        {i18n.t("score_post_failed")}
+                    </Alert>
+                )}
                 <Card variant="outlined" component="section"
-                      aria-label={i18n.t("score_section")}>
-                    <CardContent>
-                        <Stack spacing={1.5}>
-                            <Stack direction="row" alignItems="center" spacing={1}>
-                                <Typography variant="h6" component="h2"
-                                            sx={{flex: 1}}>
-                                    {i18n.t("score_section")}
-                                </Typography>
-                                <Button
-                                    variant="outlined"
-                                    size="small"
-                                    disabled={postState !== "ready" || making}
-                                    onClick={postToX}
-                                >
-                                    {i18n.t("score_post")}
-                                </Button>
-                                {desktop && board !== 3 && (
-                                    <Button
-                                        variant="outlined"
-                                        size="small"
-                                        onClick={() => window.open(
-                                            board === 2 ? "/team" : "/scoreboard",
-                                            "_blank", "noopener")}
-                                    >
-                                        {i18n.t("score_open_browser")}
-                                    </Button>
-                                )}
-                            </Stack>
-                            {postState === "token" && (
-                                <Typography variant="body2" color="text.secondary">
-                                    {i18n.t("score_post_token")}
-                                </Typography>
-                            )}
-                            {postState === "failed" && (
-                                <Alert
-                                    severity="warning"
-                                    action={
-                                        <Button color="inherit" size="small"
-                                                onClick={readPostAgain}>
-                                            {i18n.t("score_post_retry")}
-                                        </Button>
-                                    }
-                                >
-                                    {i18n.t("score_post_failed")}
-                                </Alert>
-                            )}
-                            {(tournamentName || eventName) && (
-                                <Typography variant="body2" color="text.secondary">
-                                    {[tournamentName && i18n.t("score_tournament",
-                                                               {name: tournamentName}),
-                                      eventName && i18n.t("score_event",
-                                                          {name: eventName})]
-                                        .filter(Boolean).join("　")}
-                                </Typography>
-                            )}
-                            <StateLine
-                                label={i18n.t("score_display_name")}
-                                value={text(tournament?.displayTournamentName)}
-                                send={sendDisplayName}
-                            />
+                      aria-label={i18n.t("score_section")} sx={{p: 1.25}}>
+                    <Stack spacing={1}>
+                        <Stack direction="row" flexWrap="wrap" useFlexGap
+                               columnGap={1} rowGap={1.25}>
                             {/* In the page (S4ab): wherever it is open, not
                                 only in the desktop's shared view. */}
                             {setsOffered && (
-                                <Box>
-                                    <Button variant="outlined" size="small"
-                                            onClick={() => setSetsOpen(true)}>
-                                        {i18n.t("score_open_sets")}
-                                    </Button>
-                                </Box>
-                            )}
-                            {/* The Qt board's timer row: shown while the board
-                                follows, with or without a tournament. */}
-                            {followPoll && (
-                                <FollowRow poll={followPoll}
-                                           seconds={followSeconds}
-                                           onCancel={stopFollow}/>
-                            )}
-                            <Stack direction={{xs: "column", sm: "row"}} spacing={1}>
-                                <MatchField
-                                    label={i18n.t("score_phase")}
-                                    value={text(drawn.phase)}
-                                    send={(value) => sendMatch("phase", value)}
-                                    options={candidates.phase}
-                                    onOpen={readCandidates}
-                                />
-                                <MatchField
-                                    label={i18n.t("score_pool")}
-                                    value={text(drawn.pool)}
-                                    send={(value) => sendMatch("pool", value)}
-                                    options={candidates.pool}
-                                    onOpen={readCandidates}
-                                />
-                                <MatchField
-                                    label={i18n.t("score_match")}
-                                    value={text(drawn.match)}
-                                    send={(value) => sendMatch("match", value)}
-                                    options={candidates.match}
-                                    onOpen={readCandidates}
-                                />
-                            </Stack>
-                            {board !== 3 && (
-                                <Stack direction="row" alignItems="center"
-                                       spacing={1}>
-                                    <FormControlLabel
-                                        sx={{flex: 1}}
-                                        control={
-                                            <Checkbox
-                                                size="small"
-                                                checked={hideSponsor}
-                                                onChange={(event) =>
-                                                    chooseHideSponsor(
-                                                        event.target.checked)}
-                                            />
-                                        }
-                                        label={i18n.t("score_hide_sponsor")}
-                                    />
-                                    <RangeField
-                                        label={i18n.t("score_best_of")}
-                                        value={count(drawn.best_of)}
-                                        range={[0, 99]}
-                                        percent={false}
-                                        step={1}
-                                        width={110}
-                                        send={sendBestOf}
-                                    />
-                                </Stack>
-                            )}
-                        </Stack>
-                    </CardContent>
-                </Card>
-
-                {board === 3 ? (
-                    <>
-                        <Stack direction="row" spacing={1} alignItems="center"
-                               flexWrap="wrap" useFlexGap>
-                            <RangeField
-                                label={i18n.t("score_members")}
-                                value={crewMembers}
-                                range={MEMBER_RANGE}
-                                percent={false}
-                                step={1}
-                                width={120}
-                                send={sendPlayers}
-                            />
-                            <Box sx={{flex: 1}}/>
-                            <Button variant="outlined" onClick={resetScore}>
-                                {i18n.t("score_reset_stocks")}
-                            </Button>
-                            <Button variant="outlined" onClick={swap}>
-                                {i18n.t("score_swap")}
-                            </Button>
-                        </Stack>
-                        <Stack direction={{xs: "column", md: "row"}} spacing={2}>
-                            {[team1, team2].map((data, index) => (
-                                <CrewTeamCard
-                                    key={index + 1}
-                                    team={index + 1}
-                                    data={data}
-                                    members={crewMembers}
-                                    sendName={sendTeamName}
-                                    sendColor={sendColor}
-                                    sendMember={sendMember}
-                                />
-                            ))}
-                        </Stack>
-                    </>
-                ) : (
-                    <>
-                        {board === 2 && (
-                            <Box>
-                                <RangeField
-                                    label={i18n.t("score_players_per_team")}
-                                    value={perTeam}
-                                    range={[0, 99]}
-                                    percent={false}
-                                    step={1}
-                                    width={180}
-                                    send={sendPlayers}
-                                />
-                            </Box>
-                        )}
-                        {/* The Qt SCORE's layout from sm (600 px) up: the two
-                            teams side by side (a team's cards one under the
-                            other), the score box under them, then reset and
-                            discard on the left, apply on the right. */}
-                        <Stack direction={{xs: "column", sm: "row"}} spacing={2}
-                               alignItems={{sm: "flex-start"}}
-                               data-testid="score-teams">
-                            <TeamCard team={1} data={team1} label={board === 2}
-                                      named={named} sendName={sendTeamName}
-                                      sendLosers={sendLosers}>
-                                {playerCards(1, team1, slots1)}
-                            </TeamCard>
-                            <TeamCard team={2} data={team2} label={board === 2}
-                                      named={named} sendName={sendTeamName}
-                                      sendLosers={sendLosers}>
-                                {playerCards(2, team2, slots2)}
-                            </TeamCard>
-                        </Stack>
-                        <ScorePanel
-                            scores={scores}
-                            adjust={adjust}
-                            set={setScore}
-                            reset={resetScore}
-                            swap={swap}
-                        />
-                        <Stack direction="row" spacing={1} alignItems="center"
-                               flexWrap="wrap" useFlexGap
-                               data-testid="score-bottom">
-                            <Button color="error" variant="outlined"
-                                    onClick={() => setConfirmingReset(true)}>
-                                {i18n.t("score_reset_all")}
-                            </Button>
-                            {applyShown && (
-                                <Button variant="outlined" disabled={!dirty}
-                                        title={i18n.t("score_discard_tooltip")}
-                                        onClick={discardChanges}>
-                                    {i18n.t("score_discard")}
+                                <Button variant="outlined" size="small"
+                                        sx={{flex: {xs: "1 0 100%", sm: "none"}}}
+                                        onClick={() => setSetsOpen(true)}>
+                                    {i18n.t("score_open_sets")}
                                 </Button>
                             )}
-                            <Box sx={{flex: 1}}/>
-                            {canHold && (
-                                <Tooltip describeChild title={i18n.t(
-                                    "score_apply_immediately_tooltip")}>
-                                    <FormControlLabel
-                                        control={
-                                            <Switch
-                                                size="small"
-                                                checked={immediate}
-                                                onChange={(event) =>
-                                                    chooseImmediate(
-                                                        event.target.checked)}
-                                            />
-                                        }
-                                        label={i18n.t("score_apply_immediately")}
-                                    />
-                                </Tooltip>
-                            )}
-                            {applyShown && (
-                                <Tooltip title={i18n.t("score_apply_tooltip")}>
-                                    <span>
-                                        <Button variant="contained"
-                                                disabled={!dirty}
-                                                onClick={() => applyBoard(board)}>
-                                            {i18n.t("score_apply")}
-                                        </Button>
-                                    </span>
-                                </Tooltip>
-                            )}
+                            <MatchField
+                                label={i18n.t("score_match")}
+                                value={text(drawn.match)}
+                                send={(value) => sendMatch("match", value)}
+                                options={candidates.match}
+                                onOpen={readCandidates}
+                                flex="2 1 120px"
+                                changed={changed("match")}
+                            />
+                            <MatchField
+                                label={i18n.t("score_phase")}
+                                value={text(drawn.phase)}
+                                send={(value) => sendMatch("phase", value)}
+                                options={candidates.phase}
+                                onOpen={readCandidates}
+                                flex="1 1 90px"
+                                changed={changed("phase")}
+                            />
+                            <MatchField
+                                label={i18n.t("score_pool")}
+                                value={text(drawn.pool)}
+                                send={(value) => sendMatch("pool", value)}
+                                options={candidates.pool}
+                                onOpen={readCandidates}
+                                flex="1 1 90px"
+                                changed={changed("pool")}
+                            />
                         </Stack>
-                    </>
+                        {/* The Qt board's timer row: shown while the board
+                            follows, with or without a tournament. */}
+                        {followPoll && (
+                            <FollowRow poll={followPoll}
+                                       seconds={followSeconds}
+                                       onCancel={stopFollow}/>
+                        )}
+                    </Stack>
+                </Card>
+
+                {board === 3 ? crewCards : (
+                    <Box role="tabpanel" id="score-tabpanel"
+                         aria-labelledby={`score-tab-${tab}`}>
+                        {matchCard}
+                    </Box>
                 )}
+
+                <DisplaySettings
+                    tournamentName={text(tournament?.tournamentName)}
+                    eventName={text(tournament?.eventName)}
+                    displayName={text(tournament?.displayTournamentName)}
+                    sendDisplayName={sendDisplayName}
+                >
+                    {board !== 3 && (
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={hideSponsor}
+                                    onChange={(event) =>
+                                        chooseHideSponsor(event.target.checked)}
+                                />
+                            }
+                            label={i18n.t("score_hide_sponsor")}
+                        />
+                    )}
+                </DisplaySettings>
             </Stack>
+            {barShown && (
+                <Stack direction="row" spacing={1} alignItems="center"
+                       data-testid="score-bottom"
+                       sx={{
+                           position: "sticky", zIndex: "appBar",
+                           // Over the status line at the bottom of a narrow
+                           // window (AppShell's).
+                           bottom: "var(--app-status-bar, 0px)",
+                           height: BAR_HEIGHT, px: 1, flexShrink: 0,
+                           bgcolor: "autona.bgSecondary",
+                           borderTop: "1px solid",
+                           borderColor: "autona.borderDefault",
+                       }}>
+                    <Typography variant="body2" color="text.secondary" noWrap
+                                data-testid="score-on-air"
+                                sx={{flex: 1, minWidth: 0,
+                                     visibility: {xs: "hidden", sm: "visible"}}}>
+                        {onAir(fields(published))}
+                    </Typography>
+                    {canHold && (
+                        <Tooltip describeChild title={i18n.t(
+                            "score_apply_immediately_tooltip")}>
+                            <FormControlLabel
+                                sx={{mr: 0, whiteSpace: "nowrap"}}
+                                control={
+                                    <Switch
+                                        size="small"
+                                        checked={immediate}
+                                        onChange={(event) =>
+                                            chooseImmediate(
+                                                event.target.checked)}
+                                    />
+                                }
+                                label={i18n.t("score_apply_immediately")}
+                            />
+                        </Tooltip>
+                    )}
+                    <Button variant="outlined" size="small" disabled={!dirty}
+                            sx={{whiteSpace: "nowrap", flexShrink: 0}}
+                            title={i18n.t("score_discard_tooltip")}
+                            onClick={discardChanges}>
+                        {i18n.t("score_discard")}
+                    </Button>
+                    <Tooltip title={i18n.t("score_apply_tooltip")}>
+                        <Box component="span" sx={{flexShrink: 0}}>
+                            <Button variant="contained" size="small"
+                                    sx={{minWidth: 76}}
+                                    disabled={!dirty}
+                                    onClick={() => applyBoard(board)}>
+                                {i18n.t("score_apply")}
+                            </Button>
+                        </Box>
+                    </Tooltip>
+                </Stack>
+            )}
             <PostMissingDialog missing={missing} onClose={() => setMissing(null)}/>
             <ConfirmDialog
                 open={confirmingReset}
@@ -1557,6 +1723,115 @@ function ScoreContent() {
             {page}
             {dialogs}
         </>
+    );
+}
+
+// A side of the match: its team's name, else its players'.
+function sideName(team: Fields): string {
+    const players = fields(team.player);
+    return text(team.teamName)
+        || numbered(players).map((slot) => text(fields(players[slot]).name))
+            .filter(Boolean).join(" / ")
+        || i18n.t("score_no_name");
+}
+
+// What the stream shows now, in a line.
+function onAir(board: Fields): string {
+    const [first, second] = ["1", "2"].map((team) =>
+        fields(fields(board.team)[team]));
+    const bestOf = count(board.best_of);
+    return i18n.t("score_on_air", {
+        interpolation: {escapeValue: false},
+        match: `${sideName(first)} ${count(first.score)} - `
+            + `${count(second.score)} ${sideName(second)}`
+            + (bestOf > 0 ? `  BO${bestOf}` : "")});
+}
+
+interface MenuEntry {
+    // Its label's i18n key.
+    key: string;
+    onPick: () => void;
+    disabled?: boolean;
+    danger?: boolean;
+}
+
+// What is not needed match by match, behind one button.
+function MoreMenu({items}: {items: MenuEntry[]}) {
+    const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
+    const id = React.useId();
+    return (
+        <>
+            <Button variant="outlined" size="small" endIcon={<ExpandMore/>}
+                    sx={{flexShrink: 0}}
+                    id={`${id}-button`} aria-haspopup="menu"
+                    aria-expanded={anchor !== null}
+                    aria-controls={anchor !== null ? `${id}-menu` : undefined}
+                    onClick={(event) => setAnchor(event.currentTarget)}>
+                {i18n.t("score_more")}
+            </Button>
+            <Menu id={`${id}-menu`} anchorEl={anchor} open={anchor !== null}
+                  slotProps={{list: {"aria-labelledby": `${id}-button`}}}
+                  onClose={() => setAnchor(null)}
+                  anchorOrigin={{vertical: "bottom", horizontal: "right"}}
+                  transformOrigin={{vertical: "top", horizontal: "right"}}>
+                {items.map(({key, onPick, disabled, danger}) => (
+                    <MenuItem key={key} disabled={disabled} dense
+                              sx={danger ? {color: "error.main"} : undefined}
+                              onClick={() => {
+                                  setAnchor(null);
+                                  onPick();
+                              }}>
+                        {i18n.t(key)}
+                    </MenuItem>
+                ))}
+            </Menu>
+        </>
+    );
+}
+
+// The tournament's name on the stream and what the overlays show: set once an
+// event, so closed. The heading has the name in force.
+function DisplaySettings({tournamentName, eventName, displayName,
+                          sendDisplayName, children}: {
+    tournamentName: string;
+    eventName: string;
+    displayName: string;
+    sendDisplayName: (value: string) => unknown;
+    children: React.ReactNode;
+}) {
+    const [open, setOpen] = React.useState(false);
+    const id = "score-display-settings";
+    return (
+        <Box>
+            <Stack direction="row" alignItems="center" spacing={1}>
+                <ExpandButton open={open} controls={id}
+                              onToggle={() => setOpen((value) => !value)}>
+                    {i18n.t("score_settings")}
+                </ExpandButton>
+                <Typography variant="body2" color="text.secondary" noWrap>
+                    {displayName || tournamentName}
+                </Typography>
+            </Stack>
+            <Collapse in={open} unmountOnExit>
+                <Stack id={id} spacing={1} sx={{pt: 1}}>
+                    {(tournamentName || eventName) && (
+                        <Typography variant="body2" color="text.secondary">
+                            {[tournamentName && i18n.t("score_tournament",
+                                                       {name: tournamentName}),
+                              eventName && i18n.t("score_event",
+                                                  {name: eventName})]
+                                .filter(Boolean).join("　")}
+                        </Typography>
+                    )}
+                    <StateLine
+                        label={i18n.t("score_display_name")}
+                        value={displayName}
+                        send={sendDisplayName}
+                    />
+                    {children}
+                </Stack>
+            </Collapse>
+        </Box>
     );
 }
 

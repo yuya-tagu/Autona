@@ -92,13 +92,16 @@ def get_scoreboard_pending(n):
 @api_handler
 def get_scoreboard_follow(n):
     # What the board follows (ADR-005 S4v; core's SetFollowService.Snapshot):
-    # {station, poll, pollingEnabled, setId}. `station` and `poll` come apart:
+    # {station, poll, pollingEnabled, setId, bestOfKept}. `station` and `poll`
+    # come apart:
     # with polling off (the desktop's default) a station followed has no poll,
     # and a set loaded by hand keeps the station. Board 3 has no set loading:
     # 400. Reading builds no board. The Socket.IO `scoreboard_follow` tells
-    # when station / poll change; `secondsLeft` runs down without one, and
-    # `setId` goes with the board's own writes (GET /scoreboards/{n}/pending's
-    # notice). READ, as the legacy /scoreboard{n}-get-set is.
+    # when station / poll change, and when a set loaded without a length
+    # leaves the board the previous match's (`bestOfKept`); `secondsLeft` runs
+    # down without one, and `setId` goes with the board's own writes (GET
+    # /scoreboards/{n}/pending's notice). READ, as the legacy
+    # /scoreboard{n}-get-set is.
     require_board_12(n)
     return ok(data=WebOps.get_follow(n), revision=current_revision())
 

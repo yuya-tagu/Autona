@@ -39,6 +39,9 @@ export const DARK_TOKENS = {
     primaryBtnHover: "#DBDDE3",
 };
 
+// How tall an input, and a button in a row with one, is.
+export const COMPACT_HEIGHT = 30;
+
 // Fixed competitive identity colors (same on desktop, see design-tokens.json).
 export const PLAYER_COLORS = {
     p1: "#DC143C",
@@ -162,14 +165,13 @@ function buildTheme(beside = 0) {
                     root: {
                         fontWeight: 700,
                         textTransform: 'none',
-                        // Coarse pointers get no taller than the compact
-                        // input height (34px): buttons share rows with the
-                        // inputs, and the desktop WebView reports coarse on
-                        // touchscreen laptops.
-                        '@media (pointer: coarse)': {
-                            minHeight: 34,
-                        },
+                        // The compact input height, whatever the pointer:
+                        // buttons share rows with the inputs, and the
+                        // desktop WebView reports coarse on touchscreen
+                        // laptops.
+                        minHeight: COMPACT_HEIGHT,
                     },
+                    sizeMedium: { paddingTop: 2, paddingBottom: 2 },
                     // Primary action: near-white surface, near-black label
                     // (desktop primary_btn_* tokens).
                     containedPrimary: {
@@ -199,8 +201,8 @@ function buildTheme(beside = 0) {
                     root: {
                         // Same as MuiButton above: the compact input height.
                         '@media (pointer: coarse)': {
-                            minHeight: 34,
-                            minWidth: 34,
+                            minHeight: COMPACT_HEIGHT,
+                            minWidth: COMPACT_HEIGHT,
                         },
                     },
                 },
@@ -208,9 +210,12 @@ function buildTheme(beside = 0) {
             // Inputs are compact everywhere: TextField / FormControl /
             // Autocomplete default to "small" (fields that say so
             // themselves are unchanged), and small is tightened one step
-            // below MUI's (40px): 14px font, 7px 10px padding = about 34px
-            // tall. The padding rules sit in the input slot (specificity of
-            // MUI's own), so a field's own sx / CSS still wins.
+            // below MUI's (40px): 14px font on a 24px line, 3px 10px
+            // padding = 30px (COMPACT_HEIGHT) tall. The line is taller than
+            // MUI's (1.4375em = 20px), which cuts the foot of LINE Seed JP's
+            // g / y / p. The padding rules sit in the input slot
+            // (specificity of MUI's own), so a field's own sx / CSS still
+            // wins.
             MuiTextField: { defaultProps: { size: 'small' } },
             MuiFormControl: { defaultProps: { size: 'small' } },
             MuiAutocomplete: {
@@ -221,11 +226,11 @@ function buildTheme(beside = 0) {
                     // the right side is the clear / popup icons' room.
                     root: {
                         '& .MuiOutlinedInput-root.MuiInputBase-sizeSmall': {
-                            paddingTop: 4,
-                            paddingBottom: 4,
+                            paddingTop: 3,
+                            paddingBottom: 3,
                             paddingLeft: 4,
                             '& .MuiAutocomplete-input': {
-                                padding: '3px 4px 3px 6px',
+                                padding: '0 4px 0 6px',
                             },
                         },
                     },
@@ -237,13 +242,13 @@ function buildTheme(beside = 0) {
                         // Same font as the input (14px), so the shrunk label
                         // (x0.75) matches the notch, whose legend is 0.75em of
                         // the input's font. Resting label: centred in the
-                        // 34px field (inputs start 10px in). Shrunk labels
+                        // 30px field (inputs start 10px in). Shrunk labels
                         // keep MUI's position (on the border, over the notch).
                         '&.MuiInputLabel-sizeSmall.MuiInputLabel-outlined': {
                             fontSize: '0.875rem',
                         },
                         '&.MuiInputLabel-sizeSmall.MuiInputLabel-outlined:not(.MuiInputLabel-shrink)': {
-                            transform: 'translate(10px, 7px) scale(1)',
+                            transform: 'translate(10px, 5px) scale(1)',
                         },
                     },
                 },
@@ -267,14 +272,16 @@ function buildTheme(beside = 0) {
                     // arrow is left alone). Later keys win, as MUI resolves
                     // them in this order: start adornment 0, multiline 0.
                     inputSizeSmall: {
-                        paddingTop: 7,
-                        paddingBottom: 7,
+                        height: 24,
+                        lineHeight: '24px',
+                        paddingTop: 3,
+                        paddingBottom: 3,
                         paddingLeft: 10,
                     },
-                    inputMultiline: { padding: 0 },
+                    inputMultiline: { padding: 0, height: 'auto', lineHeight: 'inherit' },
                     inputAdornedStart: { paddingLeft: 0 },
                     multiline: {
-                        '&.MuiInputBase-sizeSmall': { padding: '7px 10px' },
+                        '&.MuiInputBase-sizeSmall': { padding: '5px 10px' },
                     },
                 },
             },

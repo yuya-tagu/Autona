@@ -1486,7 +1486,8 @@ def test_the_poll_runs_under_a_bare_qcoreapplication(tmp_path):
     assert result["readByRequest"] == {
         "station": None,
         "poll": {"mode": "set", "identifier": None, "secondsLeft": 0},
-        "pollingEnabled": True, "setId": "1001"}
+        "pollingEnabled": True, "setId": "1001",
+        "bestOfKept": None}
 
 
 # ── following through v1 (ADR-005 S4v) ──────────────────────────────────
@@ -1537,7 +1538,8 @@ def test_a_v1_follow_does_what_the_station_window_does(
         "station": {"type": row["type"], "id": row["id"],
                     "identifier": identifier},
         "poll": {"mode": row["type"], "identifier": identifier},
-        "pollingEnabled": True, "setId": str(setId)}
+        "pollingEnabled": True, "setId": str(setId),
+        "bestOfKept": None}
 
     autonaApp.ready(1)   # what it followed goes with it
     autonaApp.settle()
@@ -1570,7 +1572,8 @@ def test_a_v1_stop_does_what_the_cancel_button_does(
     _drain(autonaApp)
     byButton = _boardSnapshot(autonaApp)
     assert byButton[1] == {"station": None, "poll": None,
-                           "pollingEnabled": True, "setId": None}
+                           "pollingEnabled": True, "setId": None,
+                           "bestOfKept": None}
 
     autonaApp.ready(1)
     autonaApp.settle()
@@ -1595,7 +1598,8 @@ def test_a_station_is_followed_and_stopped_headless(
     settings["general.disable_autoupdate"] = False
     provider.stations["77"] = [_node(3001)]
     assert _follow(client) == {"station": None, "poll": None,
-                               "pollingEnabled": True, "setId": None}
+                               "pollingEnabled": True, "setId": None,
+                               "bestOfKept": None}
 
     assert _v1(client, "/api/v1/scoreboards/1:follow",
                _STATION_ROW) == (200, None)
@@ -1608,12 +1612,14 @@ def test_a_station_is_followed_and_stopped_headless(
     assert read == {
         "station": {"type": "station", "id": 77, "identifier": 4},
         "poll": {"mode": "station", "identifier": 4},
-        "pollingEnabled": True, "setId": "3001"}
+        "pollingEnabled": True, "setId": "3001",
+        "bestOfKept": None}
 
     assert _v1(client, "/api/v1/scoreboards/1:stop-follow") == (200, None)
     _drain(autonaApp)
     assert _follow(client) == {"station": None, "poll": None,
-                               "pollingEnabled": True, "setId": None}
+                               "pollingEnabled": True, "setId": None,
+                               "bestOfKept": None}
 
 
 def test_what_a_board_follows_comes_apart_in_three(
@@ -1629,7 +1635,8 @@ def test_what_a_board_follows_comes_apart_in_three(
                _STATION_ROW) == (200, None)
     _drain(autonaApp)
     assert _follow(client) == {"station": station, "poll": None,
-                               "pollingEnabled": False, "setId": "3001"}
+                               "pollingEnabled": False, "setId": "3001",
+                               "bestOfKept": None}
     assert _calls(provider, "GetStationMatchsId") == [[77]]
 
     settings["general.disable_autoupdate"] = False
@@ -1640,7 +1647,8 @@ def test_what_a_board_follows_comes_apart_in_three(
     assert read["poll"].pop("secondsLeft") >= 0
     assert read == {"station": station,
                     "poll": {"mode": "set", "identifier": None},
-                    "pollingEnabled": True, "setId": "1001"}
+                    "pollingEnabled": True, "setId": "1001",
+                    "bestOfKept": None}
 
 
 def test_the_seconds_left_run_down_and_a_tick_brings_them_back(
@@ -1715,6 +1723,63 @@ def test_what_a_board_follows_changing_is_told(
         _tick(2)
         _drain(autonaApp)
         assert heard == []
+    finally:
+        SetFollowService.changes.unsubscribe(tell)
+
+
+def test_a_set_without_a_length_tells_that_the_board_kept_the_last_one(
+        autonaApp, headless, settings, provider, monkeypatch):
+    """start.gg's offline sets and every Hivee set carry no length: the board
+    keeps the match before's, and the reader is told which (`bestOfKept`)
+    until a set brings its own or the set is forgotten."""
+    from src.core.SetFollowService import SetFollowService
+
+    _, client, _ = headless
+    settings["general.disable_autoupdate"] = True   # no poll's notices
+    lengths = {}
+    fetch = provider.GetMatch
+
+    def GetMatch(setId, *args, **kwargs):
+        answer = fetch(setId, *args, **kwargs)
+        return dict(answer, bestOf=lengths[int(setId)])
+
+    monkeypatch.setattr(provider, "GetMatch", GetMatch)
+
+    def load(setId, bestOf):
+        lengths[setId] = bestOf
+        assert _v1(client, "/api/v1/scoreboards/1:load-set",
+                   {"setId": setId}) == (200, None)
+        _drain(autonaApp)
+        return _follow(client)["bestOfKept"]
+
+    heard = []
+    tell = heard.append
+    SetFollowService.changes.subscribe(tell)
+    try:
+        # No length to keep: the page says the board has none.
+        assert load(1001, None) is None
+        assert heard == []
+
+        assert load(1002, 5) is None
+        assert heard == []
+        assert load(1001, None) == 5
+        assert autonaApp.get("score.1.best_of") == 5
+        assert heard == [1]             # no key of the board was written for it
+
+        # The same length, brought by the set itself.
+        assert load(1002, 5) is None
+        assert heard == [1, 1]
+
+        assert load(1001, None) == 5
+        response = client.patch("/api/v1/scoreboards/1/match",
+                                json={"bestOf": 3})
+        assert response.status_code == 200
+        # Still the kept one: the reader sees the board has another by now.
+        assert _follow(client)["bestOfKept"] == 5
+
+        assert load(1002, None) == 3
+        assert _v1(client, "/api/v1/scoreboards/1:stop-follow") == (200, None)
+        assert _follow(client)["bestOfKept"] is None
     finally:
         SetFollowService.changes.unsubscribe(tell)
 

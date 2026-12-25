@@ -21,6 +21,7 @@ import table from "../Top8Page/characterPick.cases.json";
 import setCases from "./setRows.cases.json";
 import ScorePage, {POST_READ_DEBOUNCE_MS, runOutcome} from "./index";
 import {SEED_MAX, loadBody} from "./Cards";
+import {TAB_KEY} from "./Match";
 import {SPIN_SEND_MS} from "../ThumbnailPage/Cards";
 
 // The SCORE page in React (ADR-005 S4aa): the board of the battle format in
@@ -83,7 +84,8 @@ function listOf(rows, {status = "done", url = CUP, query = null} = {}) {
 }
 
 function noFollow() {
-    return {station: null, poll: null, pollingEnabled: false, setId: null};
+    return {station: null, poll: null, pollingEnabled: false, setId: null,
+            bestOfKept: null};
 }
 
 function slot(fields = {}) {
@@ -240,6 +242,23 @@ function button(key, options) {
     return screen.getByRole("button", {name: i18n.t(key, options)});
 }
 
+// An entry of the menu その他, opened for it.
+function menuItem(key) {
+    // hidden: a menu still closing covers the page.
+    fireEvent.click(screen.getByRole("button", {name: i18n.t("score_more"),
+                                                hidden: true}));
+    return screen.getByRole("menuitem", {name: i18n.t(key)});
+}
+
+function openTab(key) {
+    fireEvent.click(screen.getByRole("tab", {name: i18n.t(key)}));
+}
+
+async function openSettings() {
+    fireEvent.click(button("score_settings"));
+    await settle();
+}
+
 async function type(input, value) {
     fireEvent.focus(input);
     fireEvent.change(input, {target: {value}});
@@ -262,6 +281,7 @@ function detailsToggle(team) {
 
 beforeEach(() => {
     jest.useFakeTimers();
+    window.sessionStorage.clear();
     refuse = {};
     holds = {};
     server = {
@@ -1423,42 +1443,354 @@ test("a load says whether the record or the slot is missing", async () => {
 
 // ── the layout ───────────────────────────────────────────────────────────
 
-test("the teams side by side, the score box under them, then reset and 反映",
+const after = (a, b) => Boolean(
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+test("one card has BEST OF, the teams, the scores and their buttons; 反映 is in the bar",
      async () => {
     server.format = {format: "team", board: 2};
     server.pending[2].board = board({players: [[slot(), slot(), slot()],
                                                [slot(), slot(), slot()]]});
     await renderPage();
 
-    const team1 = screen.getByRole("region", {name: i18n.t("score_team", {team: 1})});
-    const team2 = screen.getByRole("region", {name: i18n.t("score_team", {team: 2})});
-    // One row of the two teams and nothing else.
-    const row = team1.parentElement;
-    expect(team2.parentElement).toBe(row);
-    expect(Array.from(row.children)).toEqual([team1, team2]);
+    const match = screen.getByRole("region", {name: i18n.t("score_matchup")});
+    const team1 = within(match).getByRole("region",
+                                          {name: i18n.t("score_team", {team: 1})});
+    const team2 = within(match).getByRole("region",
+                                          {name: i18n.t("score_team", {team: 2})});
     // Each team's cards one under the other, in its own column.
-    expect(within(team1).getAllByRole("region").map(
-        (region) => region.getAttribute("aria-label"))).toEqual(
-        [1, 2, 3].map((n) => i18n.t("score_card", {team: 1, slot: n})));
-    // The score box after the row, its reset and swap under its columns.
-    const scores = screen.getByRole("region", {name: i18n.t("score_scores")});
-    const after = (a, b) => Boolean(
-        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(row.contains(scores)).toBe(false);
-    expect(after(row, scores)).toBe(true);
-    expect(after(within(scores).getByRole("button", {name: i18n.t("score_down",
-                                                                    {team: 2})}),
-                 within(scores).getByRole("button",
-                                          {name: i18n.t("score_score_reset")})))
-        .toBe(true);
-    // Discard is immediately after reset, before the space leading to Apply.
-    const resetAll = button("score_reset_all");
-    expect(after(scores, resetAll)).toBe(true);
-    expect(resetAll.nextElementSibling).toBe(button("score_discard"));
-    expect(button("score_discard").querySelector("svg")).toBeNull();
-    expect(after(button("score_discard"), button("score_apply"))).toBe(true);
-    expect(resetAll.closest("[data-testid=score-bottom]"))
-        .toBe(button("score_apply").closest("[data-testid=score-bottom]"));
+    [team1, team2].forEach((column, index) => {
+        expect(within(column).getAllByRole("region").map(
+            (region) => region.getAttribute("aria-label"))).toEqual(
+            [1, 2, 3].map((n) => i18n.t("score_card",
+                                        {team: index + 1, slot: n})));
+    });
+    const scores = within(match).getByRole("region",
+                                           {name: i18n.t("score_scores")});
+    // Team 1's before team 2's; +1 and -1 are buttons of one kind.
+    [1, 2].forEach((team) => {
+        const up = within(scores).getByRole("button",
+                                            {name: i18n.t("score_up", {team})});
+        const down = within(scores).getByRole(
+            "button", {name: i18n.t("score_down", {team})});
+        expect(up.className.replace(/css-\S+/g, ""))
+            .toBe(down.className.replace(/css-\S+/g, ""));
+    });
+    expect(within(match).getByRole("group", {name: i18n.t("score_best_of")}))
+        .toBeInTheDocument();
+    expect(match).toContainElement(button("score_swap"));
+    expect(match).toContainElement(button("score_score_reset"));
+    expect(match).toContainElement(
+        screen.getByRole("textbox", {name: i18n.t("score_players_per_team")}));
+
+    // The bar has what acts on the whole board, 反映 last; the reset of all
+    // is not beside it (in the menu).
+    const bar = screen.getByTestId("score-bottom");
+    expect(after(match, bar)).toBe(true);
+    expect(within(bar).getAllByRole("button").map((one) => one.textContent))
+        .toEqual([i18n.t("score_discard"), i18n.t("score_apply")]);
+    expect(screen.queryByRole("button", {name: i18n.t("score_reset_all")}))
+        .toBeNull();
+    expect(menuItem("score_reset_all")).toBeInTheDocument();
+});
+
+test("the bar says what the stream shows, also while other values wait", async () => {
+    setState({score: {
+        "1": board({bestOf: 3, scores: [1, 0], players: [
+            [slot({name: "Taro & Co"})], [slot()]]}),
+        "2": board(), "3": crew()}});
+    server.pending[1] = {held: true, dirty: true, board: board({
+        bestOf: 5, scores: [2, 0], players: [[slot({name: "Next"})], [slot()]]})};
+    await renderPage();
+
+    expect(screen.getByTestId("score-on-air")).toHaveTextContent(
+        i18n.t("score_on_air", {
+            match: `Taro & Co 1 - 0 ${i18n.t("score_no_name")} BO3`,
+            interpolation: {escapeValue: false}}));
+});
+
+test("there is no bar without 反映: a headless board, the crew board", async () => {
+    server.pending[1] = {held: false, dirty: false, board: board()};
+    await renderPage();
+    expect(screen.queryByTestId("score-bottom")).toBeNull();
+
+    server.format = {format: "crew", board: 3};
+    await notify("battle_format");
+    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    // Nor the tabs: the crew board has no scores of its own to take away.
+    expect(screen.queryByRole("tab")).toBeNull();
+});
+
+// ── the tabs ─────────────────────────────────────────────────────────────
+
+test("the preparation tab has the match tab's fields, the note where the scores are",
+     async () => {
+    await renderPage();
+    const scores = () => screen.queryByRole("region",
+                                            {name: i18n.t("score_scores")});
+    const note = () => screen.queryByRole("region",
+                                          {name: i18n.t("score_prepare_title")});
+    // "In match" first.
+    expect(screen.getByRole("tab", {name: i18n.t("score_tab_live")}))
+        .toHaveAttribute("aria-selected", "true");
+    expect(scores()).toBeInTheDocument();
+    expect(note()).toBeNull();
+
+    openTab("score_tab_prepare");
+    expect(scores()).toBeNull();
+    expect(note()).toBeInTheDocument();
+    expect(within(note()).getByRole("heading")).toHaveTextContent(
+        i18n.t("score_prepare_title"));
+    expect(note()).toHaveTextContent(i18n.t("score_prepare_held"));
+    // The rest is there.
+    expect(tagField(1)).toBeInTheDocument();
+    expect(tagField(2)).toBeInTheDocument();
+    expect(screen.getByRole("group", {name: i18n.t("score_best_of")}))
+        .toBeInTheDocument();
+    ["score_swap", "score_score_reset", "score_apply", "score_discard"].forEach(
+        (key) => expect(button(key)).toBeInTheDocument());
+
+    openTab("score_tab_live");
+    expect(scores()).toBeInTheDocument();
+    expect(note()).toBeNull();
+});
+
+test("the tab shown last is shown again", async () => {
+    window.sessionStorage.setItem(TAB_KEY, "prepare");
+    await renderPage();
+    expect(screen.getByRole("tab", {name: i18n.t("score_tab_prepare")}))
+        .toHaveAttribute("aria-selected", "true");
+    openTab("score_tab_live");
+    expect(window.sessionStorage.getItem(TAB_KEY)).toBe("live");
+});
+
+test("a score left from the match before is said on the preparation tab", async () => {
+    server.pending[1].board = board({scores: [2, 1]});
+    window.sessionStorage.setItem(TAB_KEY, "prepare");
+    await renderPage();
+    expect(screen.getByTestId("score-prepare-note")).toHaveTextContent(
+        i18n.t("score_prepare_left", {score1: 2, score2: 1}));
+
+    server.pending[1].board = board();
+    await notify("scoreboard_pending", {board: 1, dirty: true});
+    expect(screen.getByTestId("score-prepare-note"))
+        .toHaveTextContent(i18n.t("score_prepare_held"));
+});
+
+test("反映して試合中へ sends the field being typed, applies and shows the match", async () => {
+    window.sessionStorage.setItem(TAB_KEY, "prepare");
+    await renderPage();
+    const field = tagField(1);
+    fireEvent.focus(field);
+    field.focus();
+    fireEvent.change(field, {target: {value: "Next"}});
+    fireEvent.click(button("score_start"));
+    await settle();
+    await settle();
+
+    expect(requests().filter(({method}) => method !== "GET")
+        .map(({path}) => path)).toEqual([
+        `${BOARD}/1/teams/1/players/1/fields`, `${BOARD}/1:apply`]);
+    expect(screen.getByRole("region", {name: i18n.t("score_scores")}))
+        .toBeInTheDocument();
+});
+
+test("反映して試合中へ applies though no edit is told yet, and stays when refused",
+     async () => {
+    window.sessionStorage.setItem(TAB_KEY, "prepare");
+    await renderPage();
+    const selected = (key) => screen.getByRole("tab", {name: i18n.t(key)})
+        .getAttribute("aria-selected");
+
+    // An edit's notice can come after the press: `dirty` is not asked.
+    refuse[`${BOARD}/1:apply`] = {status: 503, code: "X"};
+    fireEvent.click(button("score_start"));
+    await settle();
+    await settle();
+    expect(writes("POST", `${BOARD}/1:apply`)).toEqual([{}]);
+    expect(selected("score_tab_prepare")).toBe("true");
+
+    delete refuse[`${BOARD}/1:apply`];
+    fireEvent.click(button("score_start"));
+    await settle();
+    await settle();
+    expect(writes("POST", `${BOARD}/1:apply`)).toEqual([{}, {}]);
+    expect(selected("score_tab_live")).toBe("true");
+});
+
+test("without 反映 the preparation tab says that inputs go out at once", async () => {
+    server.pending[1] = {held: false, dirty: false, board: board()};
+    window.sessionStorage.setItem(TAB_KEY, "prepare");
+    await renderPage();
+    expect(screen.getByTestId("score-prepare-note"))
+        .toHaveTextContent(i18n.t("score_prepare_direct"));
+    expect(screen.queryByRole("button", {name: i18n.t("score_start")})).toBeNull();
+});
+
+// ── what waits for 反映 ───────────────────────────────────────────────────
+
+test("a name and a score the stream does not show yet are marked", async () => {
+    const theme = (element) => getComputedStyle(element).borderColor;
+    const outline = (input) => theme(input.closest(".MuiOutlinedInput-root")
+        .querySelector("fieldset"));
+    setState({score: {"1": board({players: [[slot({name: "Taro"})],
+                                            [slot({name: "Jiro"})]]}),
+                      "2": board(), "3": crew()}});
+    server.pending[1] = {held: true, dirty: true, board: board({
+        scores: [1, 0],
+        players: [[slot({name: "Ken"})], [slot({name: "Jiro"})]]})};
+    await renderPage();
+    const scoreOf = (team) => screen.getByRole(
+        "textbox", {name: i18n.t("score_score_of", {team})});
+
+    expect(outline(tagField(1))).not.toBe(outline(tagField(2)));
+    expect(outline(scoreOf(1))).not.toBe(outline(scoreOf(2)));
+    expect(outline(tagField(1))).toBe(outline(scoreOf(1)));
+});
+
+// ── a wide page ──────────────────────────────────────────────────────────
+
+test("with room, one player's characters are in the card, and their failure too",
+     async () => {
+    // jsdom has none: every query is answered yes.
+    window.matchMedia = () => ({matches: true, addEventListener: () => undefined,
+                                removeEventListener: () => undefined});
+    try {
+        await renderPage();
+        expect(within(card(1)).getByRole("combobox",
+                                         {name: i18n.t("score_character")}))
+            .toBeEnabled();
+        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "false");
+
+        // Another game, its list not read.
+        refuse["/api/v1/characters"] = {status: 500, code: "X"};
+        setState({game: {codename: "other"}});
+        for (let i = 0; i < LOAD_ATTEMPTS; i++) {
+            await settle(LOAD_RETRY_MS * 4);
+        }
+        const failed = await within(card(1)).findByText(
+            i18n.t("top8_characters_unavailable"));
+        expect(failed).toBeVisible();
+        // Once: not again in the details.
+        await openDetails(1);
+        expect(within(card(1)).getAllByText(
+            i18n.t("top8_characters_unavailable"))).toHaveLength(1);
+    } finally {
+        delete window.matchMedia;
+    }
+});
+
+// ── BEST OF ──────────────────────────────────────────────────────────────
+
+const bestOfGroup = () => screen.getByRole("group",
+                                           {name: i18n.t("score_best_of")});
+const bestOfButton = (n) => within(bestOfGroup()).getByRole(
+    "button", {name: i18n.t("score_best_of_n", {n})});
+const bestOfStatus = () => screen.getByTestId("score-best-of-status");
+
+test("BEST OF is 3, 5 or another; none set is said", async () => {
+    await renderPage();
+    expect(within(bestOfGroup()).getAllByRole("button")
+        .map((one) => one.textContent))
+        .toEqual(["3", "5", i18n.t("score_best_of_other")]);
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_unset"));
+    expect(bestOfButton(3)).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(bestOfButton(5));
+    // Shown at once; the wins it takes are said.
+    expect(bestOfButton(5)).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 3}));
+    await settle();
+    expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([{bestOf: 5}]);
+});
+
+test("another BEST OF is typed in the place of its button", async () => {
+    await renderPage();
+    const name = i18n.t("score_best_of_other_field");
+    fireEvent.click(within(bestOfGroup()).getByRole("button", {name}));
+    const field = within(bestOfGroup()).getByRole("textbox", {name});
+    expect(field).toHaveFocus();
+    fireEvent.change(field, {target: {value: "7"}});
+    fireEvent.keyDown(field, {key: "Enter"});
+    await settle();
+    expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([{bestOf: 7}]);
+
+    // A board that has one shows its field.
+    server.pending[1].board = board({bestOf: 7});
+    await notify("scoreboard_pending", {board: 1, dirty: true});
+    fireEvent.blur(field);
+    await settle();
+    expect(within(bestOfGroup()).getByRole("textbox", {name})).toHaveValue("7");
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 4}));
+});
+
+test("the other field left empty is a button again", async () => {
+    await renderPage();
+    const name = i18n.t("score_best_of_other_field");
+    fireEvent.click(within(bestOfGroup()).getByRole("button", {name}));
+    fireEvent.blur(within(bestOfGroup()).getByRole("textbox", {name}));
+    await settle();
+    expect(within(bestOfGroup()).getByRole("button", {name})).toBeInTheDocument();
+    expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([]);
+});
+
+// The set loaded has no length of its own: the board has the one before's.
+function keptBestOf() {
+    server.follow[1] = {...noFollow(), setId: "77", bestOfKept: 3};
+    server.pending[1].board = {...board({bestOf: 3}), set_id: "77"};
+}
+
+test("a BEST OF kept from the match before is said until it is chosen", async () => {
+    keptBestOf();
+    await renderPage();
+    expect(bestOfButton(3)).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_kept"));
+
+    // Pressing the length it has confirms it: nothing to write.
+    fireEvent.click(bestOfButton(3));
+    await settle();
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 2}));
+    expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([]);
+
+    // The next set without one is another question, and so is the first one
+    // loaded again.
+    for (const setId of ["78", "77"]) {
+        server.follow[1] = {...noFollow(), setId, bestOfKept: 3};
+        server.pending[1].board = {...board({bestOf: 3}), set_id: setId};
+        await notify("scoreboard_pending", {board: 1, dirty: true});
+        await notify("scoreboard_follow", {board: 1});
+        expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_kept"));
+    }
+
+    // Another one chosen: said until the server has it.
+    refuse[`${BOARD}/1/match`] = {status: 503, code: "X"};
+    fireEvent.click(bestOfButton(5));
+    await settle();
+    await settle();
+    expect(bestOfButton(3)).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_kept"));
+});
+
+test("without 反映 a kept BEST OF is said until the match has a score", async () => {
+    server.follow[1] = {...noFollow(), setId: "77", bestOfKept: 3};
+    server.pending[1] = {held: false, dirty: false, board: board()};
+    setState({score: {"1": {...board({bestOf: 3}), set_id: "77"},
+                      "2": board(), "3": crew()}});
+    await renderPage();
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_kept"));
+
+    setState({score: {"1": {...board({bestOf: 3, scores: [1, 0]}), set_id: "77"},
+                      "2": board(), "3": crew()}});
+    await settle();
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 2}));
+});
+
+test("a kept BEST OF is not said of the match on the stream", async () => {
+    keptBestOf();
+    setState({score: {"1": {...board({bestOf: 3}), set_id: "77"},
+                      "2": board(), "3": crew()}});
+    await renderPage();
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 2}));
 });
 
 // ── the match bar ────────────────────────────────────────────────────────
@@ -1473,14 +1805,9 @@ test("the match bar writes PATCH match, with the board's candidates", async () =
     fireEvent.focus(phase);
     fireEvent.click(await screen.findByRole("option", {name: "Top 8"}));
     await settle();
-    const bestOf = screen.getByRole("textbox", {name: i18n.t("score_best_of")});
-    fireEvent.focus(bestOf);
-    fireEvent.change(bestOf, {target: {value: "5"}});
-    fireEvent.blur(bestOf);
-    await settle();
 
     expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([
-        {match: "Grand Final"}, {phase: "Top 8"}, {bestOf: 5}]);
+        {match: "Grand Final"}, {phase: "Top 8"}]);
 });
 
 test("the crew board's match bar goes through PATCH set", async () => {
@@ -1540,6 +1867,7 @@ test("the team name, LOSERS and the sponsor toggle", async () => {
                                    {name: i18n.t("score_team_name")})[1], "Beta");
     fireEvent.click(screen.getByRole("checkbox",
                                      {name: i18n.t("score_losers_of", {team: 1})}));
+    await openSettings();
     fireEvent.click(screen.getByRole("checkbox",
                                      {name: i18n.t("score_hide_sponsor")}));
     await settle();
@@ -1554,6 +1882,11 @@ test("the displayed tournament name is the tournament's", async () => {
     setState({tournamentInfo: {tournamentName: "Cup", eventName: "Singles",
                                displayTournamentName: "", url: ""}});
     await renderPage();
+    // Closed, with the name in force beside its heading.
+    expect(screen.getByText("Cup")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", {name: i18n.t("score_display_name")}))
+        .toBeNull();
+    await openSettings();
 
     // Joined by a full-width space, as the Qt label (the matcher collapses it).
     expect(screen.getByText(`${i18n.t("score_tournament", {name: "Cup"})} `
@@ -1623,16 +1956,20 @@ test("a board that is not held reads the other team's score from the board", asy
     expect(reads(`${BOARD}/1/pending`)).toBe(before);
 });
 
-test("a score moved by its up button goes before the +1 pressed right after it", async () => {
+test("a score moved by the wheel goes before the +1 pressed right after it", async () => {
     server.pending[1].board = board({scores: [1, 2]});
     await renderPage();
     const label = i18n.t("score_score_of", {team: 1});
-    const up = screen.getByRole("button",
-                                {name: i18n.t("number_increase", {label})});
     const plus = button("score_up", {team: 1});
+    // +1 and -1 are the field's buttons: it has none of its own.
+    expect(screen.queryByRole("button",
+                              {name: i18n.t("number_increase", {label})}))
+        .toBeNull();
 
-    fireEvent.pointerDown(up);
-    fireEvent.pointerUp(up);
+    const field = screen.getByRole("textbox", {name: label});
+    act(() => field.focus());
+    fireEvent.wheel(field, {deltaY: -100});
+    expect(field).toHaveValue("2");
     // Within the wait: the press outside the field sends it first.
     fireEvent.pointerDown(plus);
     fireEvent.click(plus);
@@ -1649,7 +1986,7 @@ test("a score moved by its up button goes before the +1 pressed right after it",
 test("すべての入力値をリセット asks first", async () => {
     await renderPage();
 
-    fireEvent.click(button("score_reset_all"));
+    fireEvent.click(menuItem("score_reset_all"));
     expect(screen.getByText(i18n.t("score_reset_all_confirm"))).toBeInTheDocument();
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button",
@@ -1700,7 +2037,7 @@ test("a crew's post is text only", async () => {
     await settle(POST_READ_DEBOUNCE_MS);
     await settle();
 
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     await settle();
     await settle();
     expect(window.open).toHaveBeenCalledWith(
@@ -1749,7 +2086,7 @@ test("a post missing something says what, and opens nothing", async () => {
     await settle(POST_READ_DEBOUNCE_MS);
     await settle();
 
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     await settle();
 
     const dialog = screen.getByRole("dialog");
@@ -1766,7 +2103,7 @@ test("a post opens the composer and copies the thumbnail of its own run", async 
     await settle(POST_READ_DEBOUNCE_MS);
     await settle();
 
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).toHaveBeenCalledWith(
         `https://twitter.com/intent/tweet?text=${encodeURIComponent("post 1")}`,
         "_blank", "noopener");
@@ -1797,7 +2134,7 @@ test("a post whose thumbnail failed on its template says its first error", async
     await settle(POST_READ_DEBOUNCE_MS);
     await settle();
 
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     copyImageOnceMade.mock.calls[0][0].catch(() => undefined);
     await settle();
     setState({thumbnail: {render: {
@@ -1831,7 +2168,7 @@ test("a post right after typing reads the text again before it posts", async () 
     server.post[1] = {text: "post Typed", missing: []};
 
     // The field goes first; the text read before it is not posted.
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).not.toHaveBeenCalled();
     expect(await screen.findByText(i18n.t("score_post_reread")))
         .toBeInTheDocument();
@@ -1845,7 +2182,7 @@ test("a post right after typing reads the text again before it posts", async () 
     await settle();
     await postRead();
     expect(reads(`${BOARD}/1/post`)).toBe(2);
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).toHaveBeenCalledWith(...POSTED("post Typed"));
 });
 
@@ -1857,11 +2194,11 @@ test("a post after the board changed reads the text again first", async () => {
     await notify("scoreboard_pending", {board: 1, dirty: true});
 
     // Before the text was read for it: not posted, read now.
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).not.toHaveBeenCalled();
     await settle();
     await settle();
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).toHaveBeenCalledWith(...POSTED("post Newer"));
 });
 
@@ -1886,12 +2223,12 @@ test("a post after the player database changed reads the text again first", asyn
         autonaStore.dispatch(autonaPlayersSlice.actions.changed());
     });
 
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).not.toHaveBeenCalled();
     await settle();
     await settle();
     expect(reads(`${BOARD}/1/post`)).toBe(before + 1);
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).toHaveBeenCalledWith(...POSTED("post @newer"));
 });
 
@@ -1900,15 +2237,15 @@ test("a click while the post's thumbnail is made is dropped", async () => {
     await postRead();
 
     // A double click: both before React draws the button disabled.
-    const post = button("score_post");
+    const post = menuItem("score_post");
     act(() => {
         fireEvent.click(post);
         fireEvent.click(post);
     });
     await settle();
-    expect(button("score_post")).toBeDisabled();
+    expect(menuItem("score_post")).toHaveAttribute("aria-disabled", "true");
     // And one once it is.
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).toHaveBeenCalledTimes(1);
     expect(writes("POST", "/api/v1/thumbnail:generate")).toEqual([{board: 1}]);
 
@@ -1917,8 +2254,8 @@ test("a click while the post's thumbnail is made is dropped", async () => {
                                    error: "", revision: 5}}});
     await settle();
     await settle();
-    expect(button("score_post")).toBeEnabled();
-    fireEvent.click(button("score_post"));
+    expect(menuItem("score_post")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(menuItem("score_post"));
     expect(window.open).toHaveBeenCalledTimes(2);
 });
 
@@ -1929,7 +2266,7 @@ test("a run whose end is not seen is asked of the server at the deadline", async
     await renderPage();
     await postRead();
 
-    fireEvent.click(button("score_post"));
+    fireEvent.click(menuItem("score_post"));
     let url = null;
     copyImageOnceMade.mock.calls[0][0].then((value) => {
         url = value;
@@ -1959,13 +2296,14 @@ test("what a thumbnail run came to", () => {
 
 test("ブラウザ版を開く opens the browser version, on the desktop only", async () => {
     await renderPage(true);
-    fireEvent.click(button("score_open_browser"));
+    fireEvent.click(menuItem("score_open_browser"));
     expect(window.open).toHaveBeenCalledWith("/scoreboard", "_blank", "noopener");
 });
 
 test("in a browser there is no ブラウザ版を開く", async () => {
     await renderPage(false);
-    expect(screen.queryByRole("button", {name: i18n.t("score_open_browser")}))
+    menuItem("score_post");
+    expect(screen.queryByRole("menuitem", {name: i18n.t("score_open_browser")}))
         .toBeNull();
 });
 
@@ -1973,12 +2311,13 @@ test("ブラウザ版を開く opens the team version on the team board, none on
      async () => {
     server.format = {format: "team", board: 2};
     await renderPage(true);
-    fireEvent.click(button("score_open_browser"));
+    fireEvent.click(menuItem("score_open_browser"));
     expect(window.open).toHaveBeenCalledWith("/team", "_blank", "noopener");
 
     server.format = {format: "crew", board: 3};
     await notify("battle_format");
-    expect(screen.queryByRole("button", {name: i18n.t("score_open_browser")}))
+    menuItem("score_post");
+    expect(screen.queryByRole("menuitem", {name: i18n.t("score_open_browser")}))
         .toBeNull();
 });
 

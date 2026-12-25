@@ -49,8 +49,8 @@ it):
   thread. Not in the state: it is what the board's clock and lookups run on,
   and the board's own writes are the golden's. ``changes`` tells that it
   changed (another station, a poll started or stopped, a set forgotten with no
-  write to tell it): the web server's ``scoreboard_follow``, which carries
-  nothing but the board.
+  write to tell it, a set length kept from the match before): the web
+  server's ``scoreboard_follow``, which carries nothing but the board.
 
 Late answers. Request numbers decide whether an answer still applies, and
 each is checked where the board's operations run (the host, below), as the
@@ -129,10 +129,10 @@ class SetFollowService:
     fetcher = None
     boardHost = None
 
-    # (board): what Snapshot() answers about the station or the poll changed,
-    # or its set was forgotten with no write to the board to tell it (a load
-    # that failed, a station chosen afresh). A set the board writes is told by
-    # its own state. Only for a change: a cancel with nothing to cancel is
+    # (board): what Snapshot() answers about the station, the poll or the kept
+    # set length changed, or its set was forgotten with no write to the board
+    # to tell it (a load that failed, a station chosen afresh). A set the
+    # board writes is told by its own state. Only for a change: a cancel with nothing to cancel is
     # silent. Told where the board's operations run, possibly with
     # StateManager.lock held: a subscriber only takes note (pitfalls
     # #17).
@@ -152,6 +152,11 @@ class SetFollowService:
     _lookups = {}
     # {board: int}: the request number of the latest full load.
     _loads = {}
+    # {board: (set id, set length)}: the set loaded last when its payload
+    # carried no length and the board kept the one of the match before
+    # (start.gg's offline sets, every Hivee set). What Snapshot()'s
+    # `bestOfKept` is answered from.
+    _keptBestOf = {}
     # Every request number, of every kind and board: one sequence.
     _counter = 0
 
@@ -263,20 +268,27 @@ class SetFollowService:
         (the desktop's default: a follow is then one lookup). `poll`: what is
         polled ({"mode", "identifier", "secondsLeft"}), None while not.
         `pollingEnabled`: whether a load starts polling. `setId`: the set
-        loaded last, as a string, or None."""
+        loaded last, as a string, or None. `bestOfKept`: the set length the
+        board kept from the match before, that set having brought none
+        (_NoteBestOf), or None; a board with another length by now has had
+        it changed since (not told: the board's own write tells it)."""
         with SetFollowService._lock:
             station = SetFollowService._stations.get(self.scoreboardNumber)
             station = None if station is None else {
                 "type": station.get("type"), "id": station.get("id"),
                 "identifier": station.get("identifier")}
+            kept = SetFollowService._keptBestOf.get(self.scoreboardNumber)
         following = self.Following()
         poll = None if following is None else {
             "mode": following[0], "identifier": following[1],
             "secondsLeft": self.SecondsLeft()}
         setId = self.setLoad.lastSetSelected
+        setId = None if setId is None else str(setId)
         return {"station": station, "poll": poll,
                 "pollingEnabled": self.Polling(),
-                "setId": None if setId is None else str(setId)}
+                "setId": setId,
+                "bestOfKept": kept[1] if kept is not None
+                and kept[0] == setId else None}
 
     # ── loading a set (the board's NewSetSelected) ──────────────────────
 
@@ -629,6 +641,8 @@ class SetFollowService:
             bestOf = service.BestOfFromSetData(data)
             if bestOf is not None:
                 AutonaActions.instance.SetBestOf(board, bestOf)
+            if self._NoteBestOf(data, bestOf):
+                SetFollowService.changes.notify(board)
 
             # The flag and its team's " [L]" names (ADR-005 S2b). The
             # stream URL is the operator's (the dropdown): not written.
@@ -649,6 +663,26 @@ class SetFollowService:
             if service.ApplyBracketType(data) or upsetStale:
                 StatsService(board).RefreshQuietly(StatsService.UPSET_FACTOR)
         return record
+
+    def _NoteBestOf(self, data, bestOf) -> bool:
+        """Record whether set payload `data` left the board with the length
+        of the match before. A full load decides (`overwrite`); an update
+        only when it brings a length after all. A board without a length (0)
+        has kept none. True when the record changed: a payload writes no key
+        for a length it does not carry, so nothing else tells it."""
+        if not data.get("overwrite") and bestOf is None:
+            return False
+        setId = data.get("id")
+        value = AutonaActions._asInt(StateManager.Get(
+            f"score.{self.scoreboardNumber}.best_of", 0), 0)
+        kept = (str(setId), value) if (
+            bestOf is None and setId is not None and value > 0) else None
+        with SetFollowService._lock:
+            before = SetFollowService._keptBestOf.pop(
+                self.scoreboardNumber, None)
+            if kept is not None:
+                SetFollowService._keptBestOf[self.scoreboardNumber] = kept
+        return kept != before
 
     def _ApplyEntrants(self, data) -> bool:
         """Pour a set's two entrant rosters into the player slots.
@@ -774,7 +808,7 @@ class SetFollowService:
         and every answer still in flight for it. Used when discarding a
         pending set load and when the test harness rebuilds boards."""
         with cls._lock:
-            for store in (cls._polls, cls._stations):
+            for store in (cls._polls, cls._stations, cls._keptBestOf):
                 if board is None:
                     store.clear()
                 else:
