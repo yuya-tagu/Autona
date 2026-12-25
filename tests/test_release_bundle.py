@@ -623,6 +623,22 @@ def test_the_listing_fetch_writes_only_a_listing(tmp_path):
     assert not (tmp_path / "assets" / "plugins.json.tmp").exists()
 
 
+def test_the_release_build_publishes_only_when_asked():
+    """A release reaches every installed Autona and posts to Discord, so a
+    plain run of the workflow builds, starts the app and stops there."""
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "build_release.yml"
+                ).read_text(encoding="utf-8")
+    publish_input = workflow[workflow.index("            publish:"):
+                             workflow.index("jobs:")]
+    assert "default: false" in publish_input
+    publish_step = workflow[workflow.index("- name: Publish Release"):]
+    assert "if: ${{ inputs.publish }}" in publish_step
+    assert workflow.count("publish_release.ps1\n") == 1
+    started = workflow.index("smoke_release_zip.ps1")
+    assert (workflow.index("gen_release.ps1\n") < started
+            < workflow.index("- name: Publish Release"))
+
+
 def test_the_release_build_fetches_the_listing_before_pyinstaller():
     workflow = (PROJECT_ROOT / ".github" / "workflows" / "build_release.yml"
                 ).read_text(encoding="utf-8")

@@ -233,11 +233,14 @@ release は、ソースリポ `yuya-tagu/Autona` ではなく
 4. `scripts/publish_release.ps1` を実行（`v{version}` タグで public リポへ publish）
 5. `gh` を元アカウントに復元
 
-### CI 公開（`.github/workflows/build_release.yml`）
+### CI でのビルドと公開（`.github/workflows/build_release.yml`）
 
-- `workflow_dispatch` で起動。Web UI + exe をビルド → `gen_release.ps1` →
-  public リポへ Release を publish する
-- **要シークレット**: ソースリポ（`yuya-tagu/Autona`）の Actions secrets に `RELEASE_REPO_TOKEN`
-  （`yuya-tagu/Autona-releases` への Contents:write 権限を持つ PAT）を登録
-- **未検証**: CI 上での PyInstaller ビルドは未確認。`workflow_dispatch` で一度
-  通し、生成された ZIP の動作を確認してから常用すること。確実なのはローカル公開
+- `workflow_dispatch` で起動。Web UI + exe をビルド → `gen_release.ps1` → `scripts/smoke_release_zip.ps1` → zip を
+  artifact（`release-windows`、30 日）に置く。**既定では公開しない**。手元の PC を使わずに配布 zip を作る経路
+- `smoke_release_zip.ps1` は zip の exe を実際に起動する: (1) 新規に展開して起動し、版・Web UI・最初のページの描画を確かめる
+  (2) 直前のリリースに新しい zip の `apply_update.ps1` を当て、再起動した exe で同じことと、`_internal` がリリースと一致すること・
+  利用者のファイルが残ることを確かめる。画面の写しとログは artifact `smoke` に入る。更新ダイアログとダウンロード（Runbook 手順 9）・OBS・
+  画面の見た目は対象外。起動中の Autona を止めるので、使用中の PC では実行しない
+- `publish` にチェックを入れて起動したときだけ public リポへ publish する。**要シークレット**: ソースリポの Actions secrets に
+  `RELEASE_REPO_TOKEN`（`yuya-tagu/Autona-releases` への Contents:write 権限を持つ PAT）。ノートは版の番号だけになるので、
+  ノートを書いて出すときは artifact の zip を落として Runbook の手順 8 で publish する
