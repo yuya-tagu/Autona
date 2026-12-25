@@ -46,6 +46,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $ZipPath = (Resolve-Path $ZipPath).Path
+# What was checked: compare it with the digest GitHub shows for the asset.
+Write-Host "Checking $ZipPath, SHA-256 $((Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLower())"
 $version = (Get-Content (Join-Path $root "assets\versions.json") -Raw | ConvertFrom-Json).program
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
