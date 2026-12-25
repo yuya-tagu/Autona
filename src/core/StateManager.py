@@ -244,9 +244,9 @@ class StateManagerObservers:
                                            retries it
       held_state_updated (prefix)       -- coalesced per save cycle: live but
                                            unpublished data under a held
-                                           prefix changed, so widgets that
-                                           render from the live state can
-                                           refresh before the commit
+                                           prefix (or one KeepUnpublished
+                                           names) changed, so what renders
+                                           from the live state can refresh
     """
 
     def __init__(self):
@@ -324,6 +324,10 @@ class StateManager:
     # derived data such as stats, not operator edits waiting on 反映).
     # prefix -> [(dot path, bracket path)], both absolute.
     heldExempt = {}
+    # Subtrees no output ever has (KeepUnpublished): {dot prefix: its bracket
+    # form}. Live state only -- not a hold: nothing is pending there, and
+    # nothing commits it.
+    unpublished = {}
     _commitPrefixes = set()   # prefixes queued to flush on the next SaveState
     # Partial commits queued with them (CommitHeld(prefix, written)): prefix
     # -> [HeldWrites]. Drained by the same SaveState (_drainWritten).
@@ -584,6 +588,52 @@ class StateManager:
         # The inverse: "root['score']['1']" -> ("score", "1").
         return tuple(path[len("root['"):-len("']")].split("']['"))
 
+    def KeepUnpublished(prefix: str):
+        """Keep everything under `prefix` out of every output for good: the
+        delta, GetFullState (pending values asked for or not), GetCommitted,
+        ./out and the saved state. Only Get() has it.
+
+        Not a hold (HoldSubtree): a write there is never pending, so the
+        prefix is never dirty and no commit applies to it. It is told by
+        held_state_updated alone, once a save cycle as a held write is.
+        Registered before anything is written there. Idempotent.
+        """
+        with StateManager.lock:
+            StateManager.unpublished[prefix] = \
+                StateManager._bracketPath(prefix)
+
+    def IsUnpublished(prefix: str) -> bool:
+        """Whether `prefix` is a KeepUnpublished subtree."""
+        return prefix in StateManager.unpublished
+
+    @staticmethod
+    def _matchUnpublished(final_key: str):
+        # The same self-delimiting comparison as _matchHeldPrefix.
+        for prefix, bracket in StateManager.unpublished.items():
+            if final_key == bracket or final_key.startswith(bracket + "["):
+                return prefix
+        return None
+
+    @staticmethod
+    def _withoutUnpublished(state):
+        """`state` without the unpublished subtrees: `state` itself when it
+        has none, else a view of it -- only the dicts above them are copied,
+        and shallowly, so a save cycle clones nothing more for it. Caller
+        holds the lock."""
+        view = state
+        for prefix in StateManager.unpublished:
+            if deep_get(view, prefix, _MISSING) is _MISSING:
+                continue
+            if view is state:
+                view = dict(state)
+            node = view
+            *parents, leaf = prefix.split(".")
+            for key in parents:
+                node[key] = dict(node[key])
+                node = node[key]
+            del node[leaf]
+        return view
+
     @staticmethod
     def _isExemptKey(prefix: str, final_key: str) -> bool:
         # Same self-delimiting bracket comparison as _matchHeldPrefix: an
@@ -707,6 +757,13 @@ class StateManager:
         form. Returns the held prefix when this write made it dirty (caller
         emits held_dirty_changed outside the lock), otherwise None.
         """
+        unpublished = StateManager._matchUnpublished(final_key)
+        if unpublished is not None:
+            StateManager._heldTouched.add(unpublished)
+            if StateManager.saveBlocked == 0:
+                StateManager._notifyHeldTouched()
+            return None
+
         held_prefix = StateManager._matchHeldPrefix(final_key)
         if held_prefix is None:
             StateManager.changedKeys.append(final_key)
@@ -1241,13 +1298,16 @@ class StateManager:
                 # the GUI thread wait out the previous cycle's whole export --
                 # ExportText alone is tens of ms after a set load.
 
-                # Publish view: the live state with still-dirty held subtrees
-                # reverted to their last committed value. When nothing is
-                # held-dirty this is the live state itself (no clone cost).
-                publish_state = StateManager.state
-                if any(StateManager.heldKeys.get(p)
-                       for p in StateManager.heldPrefixes):
-                    publish_state = deep_clone(StateManager.state)
+                # Publish view: the live state without the unpublished
+                # subtrees, and with still-dirty held subtrees reverted to
+                # their last committed value. When nothing is held-dirty
+                # nothing is cloned for it.
+                publish_state = StateManager._withoutUnpublished(
+                    StateManager.state)
+                masked = any(StateManager.heldKeys.get(p)
+                             for p in StateManager.heldPrefixes)
+                if masked:
+                    publish_state = deep_clone(publish_state)
                     StateManager._revertHeldSubtrees(
                         publish_state, StateManager._takenLive)
 
@@ -1313,9 +1373,8 @@ class StateManager:
                     # publish_state already is a private clone when held
                     # subtrees were masked above.
                     state_snapshot = (
-                        publish_state
-                        if publish_state is not StateManager.state
-                        else deep_clone(StateManager.state))
+                        publish_state if masked
+                        else deep_clone(publish_state))
                     old_state = StateManager.lastSavedState
                     StateManager.lastSavedState = state_snapshot
                     # What partial commits took live is published now.
@@ -1340,8 +1399,7 @@ class StateManager:
                     # publish_state is a private clone then (keys stay
                     # pending), and the rest of it is published already
                     # (held subtrees rewound, the rest out as written).
-                    if StateManager._takenLive \
-                            and publish_state is not StateManager.state:
+                    if StateManager._takenLive and masked:
                         StateManager.lastSavedState = publish_state
                     StateManager._takenLive = {}
 
@@ -1600,10 +1658,12 @@ class StateManager:
         pending (not yet applied) edits are reverted to their last committed
         value, matching what the delta stream broadcasts. Pass
         include_pending=True for in-process renderers (thumbnail / result)
-        that should see what the operator currently has in the form.
+        that should see what the operator currently has in the form. Neither
+        has the unpublished subtrees (KeepUnpublished).
         """
         with StateManager.lock:
-            snapshot = deep_clone(StateManager.state)
+            snapshot = deep_clone(StateManager._withoutUnpublished(
+                StateManager.state))
             if not include_pending:
                 StateManager._revertHeldSubtrees(snapshot)
             return {
@@ -1622,6 +1682,9 @@ class StateManager:
         Exempt sub-paths (HoldSubtree(exempt=...)) publish immediately, so
         they always resolve to the live value — both when read directly and
         when they sit inside a wider subtree read.
+
+        An unpublished subtree (KeepUnpublished) has no published value:
+        `default`, and it is left out of a wider read.
         """
         with StateManager.lock:
             for prefix in StateManager.heldPrefixes:
@@ -1649,7 +1712,8 @@ class StateManager:
                         if live is not _MISSING:
                             deep_set(committed, dot[len(key) + 1:], live)
                 return committed
-            return deep_get(StateManager.state, key, default)
+            return deep_get(StateManager._withoutUnpublished(
+                StateManager.state), key, default)
 
     @staticmethod
     def _bumpRevision():

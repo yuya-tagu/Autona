@@ -458,13 +458,16 @@ def _CountryCode(row) -> str:
 def _ScoreboardPlayers(name):
     """The scoreboard's players called `name`, in the boards' order. A name
     is compared trimmed and in lower case. Read from the state, what has not
-    been published yet too, as the form shows it."""
+    been published yet too, as the form shows it -- but not the boards a next
+    match is prepared on, which nothing published may show."""
     wanted = name.strip().lower() if isinstance(name, str) else ""
     if not wanted:
         return
     boards = StateManager.Get(schema.SCORE_ROOT)
     boards = boards if isinstance(boards, dict) else {}
-    for board in boards.values():
+    for number, board in boards.items():
+        if StateManager.IsUnpublished(f"{schema.SCORE_ROOT}.{number}"):
+            continue
         teams = board.get("team") if isinstance(board, dict) else None
         teams = teams if isinstance(teams, dict) else {}
         for team in ("1", "2"):

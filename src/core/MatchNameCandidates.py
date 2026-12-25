@@ -29,8 +29,9 @@ POOL = "pool"
 MATCH = "match"
 KINDS = (PHASE, POOL, MATCH)
 
-# The boards whose combos offer the tournament's names too (1v1 / team).
-TOURNAMENT_BOARDS = (1, 2)
+# The boards whose combos offer the tournament's names too (1v1 / team, and
+# the ones their next match is prepared on: AutonaActions.EDIT_BOARDS).
+TOURNAMENT_BOARDS = (1, 2, 11, 12)
 
 # The entrant-count round names: their term keys and the shipped English
 # template used when the terms lack one (the widget's fallbacks).

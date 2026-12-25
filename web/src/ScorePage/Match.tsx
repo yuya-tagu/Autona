@@ -324,17 +324,14 @@ export function ScorePanel({scores, changed, bestOf, beside, adjust, set}: {
 
 // ── the next match ──
 
-// In the place of the scores while the next match is prepared. `onStart`
-// (a held board): apply what was prepared and go to the match. A score left
-// from the match before, which the tab does not show, is said in its place.
-// `direct`: every input goes to the stream at once.
-export function PreparePanel({held, direct, scores, onStart}: {
-    held: boolean;
-    direct: boolean;
+// In the place of the scores while the next match is prepared. `onStart`: put
+// it on the stream and go to it. The score a set was loaded with, which the
+// tab does not show, is said in its place.
+export function PreparePanel({scores, onStart}: {
     scores: [number, number];
     onStart: () => void;
 }) {
-    const left = scores[0] + scores[1] > 0;
+    const begun = scores[0] + scores[1] > 0;
     return (
         <Box
             component="section"
@@ -359,18 +356,15 @@ export function PreparePanel({held, direct, scores, onStart}: {
                 </Typography>
                 <Typography variant="caption" component="p"
                             data-testid="score-prepare-note"
-                            color={left ? "warning.main" : "text.secondary"}>
-                    {left ? i18n.t("score_prepare_left",
-                                   {score1: scores[0], score2: scores[1]})
-                        : held ? i18n.t("score_prepare_held")
-                        : direct ? i18n.t("score_prepare_direct") : null}
+                            color={begun ? "warning.main" : "text.secondary"}>
+                    {begun ? i18n.t("score_prepare_begun",
+                                    {score1: scores[0], score2: scores[1]})
+                        : i18n.t("score_prepare_note")}
                 </Typography>
             </Box>
-            {held && (
-                <Button variant="contained" size="small" onClick={onStart}>
-                    {i18n.t("score_start")}
-                </Button>
-            )}
+            <Button variant="contained" size="small" onClick={onStart}>
+                {i18n.t("score_start")}
+            </Button>
         </Box>
     );
 }

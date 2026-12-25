@@ -463,6 +463,25 @@ def test_the_swap_only_swaps_the_sides(board, log):
         ("luigi", "mario"), ("luigi", "mario")]
 
 
+def test_the_next_matchs_sides_are_not_a_swap_of_the_one_that_ends(
+        board, log):
+    """A prepared match started over a swapped one (NextMatchService): the
+    swap flag and the players change in one publish."""
+    _match()
+    assert AutonaActions.instance.SwapTeams(1)
+    _game(1)
+    with StateManager.SaveBlock():
+        StateManager.Set("score.1.teamsSwapped", False)
+        for team, name in ((1, "CHARLIE"), (2, "DELTA")):
+            StateManager.Set(f"score.1.team.{team}.player.1.name", name)
+            AutonaActions.instance.SetScore(1, team, 0)
+    StateManager.CommitHeld("score.1")
+    record = log.records()[0]
+    assert (record["p1"], record["p2"], record["score"]) == (
+        "BRAVO", "ALPHA", [1, 0])
+    assert record["closed"] is True
+
+
 def test_a_cleared_board_changes_nothing(board, log):
     _match()
     _game(1)

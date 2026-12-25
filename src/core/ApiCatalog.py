@@ -108,6 +108,7 @@ ENDPOINTS = (
     E("score_reset", "POST", "/scoreboards/{n}/score:reset", "Reset scores", None, False, True, False),
     E("score_set", "POST", "/scoreboards/{n}/score:set", "Set both scores (absolute)", {"team1": 2, "team2": 1}, False, True, False),
     E("apply_changes", "POST", "/scoreboards/{n}:apply", "Apply pending edits (反映)", None, False, True, False),
+    E("start_next", "POST", "/scoreboards/{n}:start-next", "Start the match prepared on scoreboard n (1 or 2): replace the scoreboard with it and show it on the stream", None, False, True, False),
     E("swap_teams", "POST", "/scoreboards/{n}:swap-teams", "Swap teams", None, False, True, False),
     E("stats_refresh", "POST", "/scoreboards/{n}/stats:refresh", "Refresh statistics (async fetch)", None, False, True, False),
     E("team_color", "POST", "/scoreboards/{n}/teams/{t}/color", "Set team color", {"color": "#FF0000"}, False, True, False),

@@ -123,9 +123,11 @@
   | 1 | 1v1 | `AutonaActions` / `PlayerService` ほか | `score.1` |
   | 2 | チーム | 同上 | `score.2` |
   | 3 | クルーバトル | `CrewBattleService`（別の操作系） | `score.3` |
+  | 11 / 12 | ボード 1 / 2 の「次の試合」の準備 | 1 / 2 と同じ | `score.11` / `score.12`（公開しない） |
 
 - 画面が見せているボードは `GET /health` の `activeBoard`（`GET /battle-format` の `board` と同じ）。裏のボードを操作しても配信は変わらないので、外部コントローラは先にこれを確認する。形式は `PUT /battle-format` で切り替える。
 - **ボード 3 の扱い**: メンバー（`.../members/{m}`・`stock:adjust`）はボード 3 専用で、ボード 1 / 2 に投げると `400`。`:swap-teams`・`score:reset`・`teams/{t}/color`・`PATCH set`・`:clear` / `:reset-players` / `:reset-match` は同じルートがボード 3 でも動く。クルーに無い操作（`score:adjust`・`score:set`・`:apply`・`:discard`・`stats:refresh`・選手のルート・`:load-set` / `:pull-stream` / `:follow` / `:stop-follow`・`:reset-all`）は `400` で明示的に拒否する。
+- **ボード 11 / 12（次の試合の準備）**: 編集・リセット・`:swap-teams`・`:load-set` / `:pull-stream` / `:follow` / `:stop-follow` はボード 1 / 2 と同じルートで動く。内容は `GET /state`・WebSocket の delta・`out/` のどこにも出ず、読むのは `GET /scoreboards/{n}/pending`（PLAYERDB。`held`・`canHold`・`dirty` は常に false）と `/follow`（READ。追従とセット ID だけで、ボード 1 / 2 の未反映のセット ID と同じ扱い）。レガシーの `/scoreboard{n}-...` の編集・読み込みも 11 / 12 を受ける。`GET /scoreboards/{n}`・`/post`・`:apply`・`:discard`・`stats:refresh`・`:start-next` は `400`。準備した試合は `POST /scoreboards/{1,2}:start-next` で本番に出す。どのボードで準備するかは `GET /battle-format` の `nextBoard`。正本は Design.md §3.2.3 の R-Sync-11b。
 - **反映ゲート（held）**: デスクトップではボード 1 / 2 の `score.{n}` が「反映」まで保留される。書き込みはライブ state とアプリの画面には即座に映るが、OBS・WebSocket の delta・`out/` へは `POST /scoreboards/{n}:apply` まで公開されない。例外で即時公開: ボード 3、`tournamentInfo.*`、統計キー（`last_sets` など）、ゲーム切り替え（ロードの自動コミット）。**ヘッドレスは held にしない**（書き込みは即時公開）。デスクトップも `PATCH /settings/general` の `apply_immediately` を true にすると held にならず、ヘッドレスと同じく即時公開になる（`:apply` は何もせず `200`）。正本は Design.md §3.2 の R-Sync-11。
 - **チーム番号**: v1 の `{t}` は常に state 側のチーム（`score.{n}.team.{t}`）を指し、スワップ後も同じ列を指す。唯一の例外は `players/{p}:load` で、`{t}` はセット側のチームを指しスワップで反転する。
 
@@ -184,16 +186,17 @@
 |---------|------|------|------|
 | GET | `/scoreboards/{n}` | | ボードの状態（`swapped` を含む） |
 | GET | `/scoreboards/{n}/pending` | PLAYERDB | 反映前のライブ値（`board`）・今 held か（`held`）・held にできるボードか（`canHold`。デスクトップのボード 1 / 2 は設定に関係なく true、ボード 3 とヘッドレスは false）・未反映があるか（`dirty`） |
-| GET | `/scoreboards/{n}/follow` | | 追従している配信台 / 配信と取り直しの時計。`bestOfKept` は、読み込んだ試合に best of が無くボードに残した前の値（無ければ `null`） |
+| GET | `/scoreboards/{n}/follow` | | 追従している配信台 / 配信と取り直しの時計。`bestOfKept` は、読み込んだ試合に best of が無くボードに残した前の値、またはボード 11 / 12 で試合を始めた後に次のために残した値（無ければ `null`） |
 | GET | `/scoreboards/{n}/post` | PLAYERDB | ボードの X 投稿文と足りないもの |
-| GET | `/battle-format` | | 対戦形式（`singles` / `team` / `crew`）と表示するボード |
-| PUT | `/battle-format` | | 対戦形式を切り替える |
+| GET | `/battle-format` | | 対戦形式（`singles` / `team` / `crew`）・表示するボード（`board`）・その次の試合を準備するボード（`nextBoard`。11 / 12、クルーは `null`） |
+| PUT | `/battle-format` | | 対戦形式を切り替える（応答は GET の 3 つ + `changed`） |
 | POST | `/scoreboards/{n}/teams/{t}/score:adjust` | | スコアを `delta` だけ増減（`Idempotency-Key` 対応） |
 | POST | `/scoreboards/{n}/score:set` | | 両チームのスコアを絶対値で設定 |
 | POST | `/scoreboards/{n}/score:reset` | | スコアをリセット（ボード 3 はストックを既定に戻す） |
 | POST | `/scoreboards/{n}:swap-teams` | | チーム入れ替え（選手・スコア・LOSERS・チーム名・ロゴ。色は動かさない） |
 | POST | `/scoreboards/{n}:apply` | | 保留中の編集を公開（反映） |
 | POST | `/scoreboards/{n}:discard` | | このボードの未反映の編集を取り消す（confirm）。編集中のセットの読み込みも取り消す。保留中の編集がなければ何も変更しない。ボード 3 は 400 |
+| POST | `/scoreboards/{n}:start-next` | | ボード 11 / 12 で準備した試合をボード 1 / 2 に出して公開し（未反映の編集ごと）、準備側を空にする。`{n}` は 1 / 2。準備したセットを取得中なら 409 `NOT_READY`、何も準備していなければ 409 `CONFLICT`（二度押しを含む）で、どちらも何も変えない |
 | POST | `/scoreboards/{n}/teams/{t}/color` | | チームカラー |
 | PATCH | `/scoreboards/{n}/set` | | best of・phase・pool・match・人数・キャラ数・LOSERS・チーム名の部分更新 |
 | PATCH | `/scoreboards/{n}/match` | | match バーを入力欄と同じ規則で書く（`""` で空にする） |
@@ -239,7 +242,7 @@
 | GET | `/characters` / `/variants` | | キャラ一覧 / バリアント一覧 |
 | GET | `/countries` / `/countries/{code}/states` | | 国の一覧（カスタム国旗を含む）/ 国の地域 |
 | GET | `/sets` / `/sets/{setId}` | | start.gg への同期呼び出しでセット一覧 / 詳細（`setId` は start.gg の番号か Hivee の uuid） |
-| GET | `/match-names` / `/match-names/candidates?board={n}` | | match・phase の用語 / コンボが出す候補 |
+| GET | `/match-names` / `/match-names/candidates?board={n}` | | match・phase の用語 / コンボが出す候補（`board` は 11 / 12 も可。ボード 1 / 2 と同じ候補） |
 | POST | `/bracket:refresh` | | Top 8 を大会（start.gg / Hivee）から取り込み直す（202）。進み具合と失敗は state の `top8_import` |
 
 ### 5.4 表示・デザイン・実況・配信

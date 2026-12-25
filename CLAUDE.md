@@ -67,7 +67,7 @@ cp dist/Autona/Autona.exe ./Autona.exe
 - `src/Autona.py` — QMainWindow。中央は共有ビュー（`AutonaWebPanelHost`）1 枚だけで、ナビ・ヘッダー・フッターと全ページは React（AppShell）。**この import 自体が起動シーケンス**なので、テストや調査スクリプトから import しない
 - `src/core/StateManager.py` — グローバル状態（nested dict）。`src/core/StateDiff.py` でデルタ算出、ファイル出力 + WebSocket 配信。**core は Qt を import しない**（`tests/test_core_qt_free.py` が pin）。Qt シグナルはアダプタ `src/StateManagerBridge.py` が提供する。
 
-**UI の構成**: Qt Widgets のパネルは無い（ADR-005 S-final で 0 になった）。残る Qt は Window・共有ビューのホスト・Designer の窓・Updater のダイアログ・ネイティブのダイアログ（LAN の確認・フォルダ選択ほか）だけ。ボードの state は core が起動時に 3 つとも作る（`AutonaActions.MakeBoards`、`bootstrap_gui()`）。保存したページの復元・起動順・`STARTUP phase=...` ログは [Design.md](docs/architecture/Design.md) §4.1.1 と [ADR-003](docs/decisions/ADR-003-startup-architecture.md)。
+**UI の構成**: Qt Widgets のパネルは無い（ADR-005 S-final で 0 になった）。残る Qt は Window・共有ビューのホスト・Designer の窓・Updater のダイアログ・ネイティブのダイアログ（LAN の確認・フォルダ選択ほか）だけ。ボードの state は core が起動時に 3 つ（+ 次の試合の準備用 11 / 12）とも作る（`AutonaActions.MakeBoards`、`bootstrap_gui()`）。保存したページの復元・起動順・`STARTUP phase=...` ログは [Design.md](docs/architecture/Design.md) §4.1.1 と [ADR-003](docs/decisions/ADR-003-startup-architecture.md)。
 
 ## ハーネス挙動の注意
 

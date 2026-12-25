@@ -116,7 +116,9 @@ from .StatsService import StatsService
 
 
 class SetFollowService:
-    """The set loading and following of one board (1 or 2)."""
+    """The set loading and following of one board (one of
+    AutonaActions.EDIT_BOARDS: 1 / 2, or 11 / 12, where their next match is
+    prepared)."""
 
     # The interval of the poll, as the board's QTimer had it.
     POLL_MS = 5000
@@ -157,6 +159,11 @@ class SetFollowService:
     # (start.gg's offline sets, every Hivee set). What Snapshot()'s
     # `bestOfKept` is answered from.
     _keptBestOf = {}
+    # {board: int}: the full load whose answer is not applied yet (Loading).
+    _loading = {}
+    # The boards showing a set loaded by hand since their station / stream
+    # was chosen (HandOver).
+    _byHand = set()
     # Every request number, of every kind and board: one sequence.
     _counter = 0
 
@@ -271,7 +278,9 @@ class SetFollowService:
         loaded last, as a string, or None. `bestOfKept`: the set length the
         board kept from the match before, that set having brought none
         (_NoteBestOf), or None; a board with another length by now has had
-        it changed since (not told: the board's own write tells it)."""
+        it changed since (not told: the board's own write tells it). With no
+        set loaded, the length a started match left for the next one
+        (HandOver)."""
         with SetFollowService._lock:
             station = SetFollowService._stations.get(self.scoreboardNumber)
             station = None if station is None else {
@@ -312,11 +321,18 @@ class SetFollowService:
         setId = data.get("id")
         shown = self.setLoad.lastSetSelected
         if lookedUp:
-            loads = setId is not None and str(setId) != str(shown)
+            loads = setId is not None and str(setId) != str(shown) \
+                and not self._IsOnAir(setId)
         else:
             # `!=` on the raw ids, as before: the set window hands an int,
             # the web a str.
             loads = setId is not None and setId != shown
+        if loads:
+            with SetFollowService._lock:
+                if chosen:
+                    SetFollowService._byHand.add(board)
+                elif lookedUp:
+                    SetFollowService._byHand.discard(board)
         if loads and chosen:
             # A lookup still to answer must not replace it. Bumped where
             # the lookups are checked: one checked before this loads its set
@@ -346,6 +362,31 @@ class SetFollowService:
                     station.get("identifier") if station else None)
                 self._RequestMatch(setId, True, noMains)
 
+    def _IsOnAir(self, setId) -> bool:
+        """On the board a next match is prepared on: whether `setId` is the
+        set the scoreboard shows now. A station followed there still has it
+        as its current set while the match runs, and it is not the next one.
+        A scoreboard cleared since shows none: the set may be prepared."""
+        for shown, nextBoard in AutonaActions.NEXT_BOARDS.items():
+            if nextBoard == self.scoreboardNumber:
+                current = SetLoadService(shown).setShown
+                return current is not None and str(current) == str(setId)
+        return False
+
+    def Loading(self) -> bool:
+        """In the host: whether the board was cleared for a set whose fetch
+        has not answered yet. Not one a clear forgot since: its answer will
+        be dropped (IsStaleUpdate)."""
+        with SetFollowService._lock:
+            return self.scoreboardNumber in SetFollowService._loading \
+                and self.setLoad.lastSetSelected is not None
+
+    def _LoadAnswered(self, seq):
+        """In the host: full load `seq` was applied, dropped or failed."""
+        with SetFollowService._lock:
+            if SetFollowService._loading.get(self.scoreboardNumber) == seq:
+                del SetFollowService._loading[self.scoreboardNumber]
+
     def _RequestMatch(self, setId, overwrite, noMains, tick=False):
         """In the host: fetch set `setId`, a full load (`overwrite`) or an
         update. `tick`: the poll's update, which its next tick waits for
@@ -354,6 +395,7 @@ class SetFollowService:
         if overwrite:
             with SetFollowService._lock:
                 SetFollowService._loads[self.scoreboardNumber] = seq
+                SetFollowService._loading[self.scoreboardNumber] = seq
         if tick:
             with SetFollowService._lock:
                 poll = SetFollowService._polls.get(self.scoreboardNumber)
@@ -398,6 +440,7 @@ class SetFollowService:
         Nothing for an update, a load another replaced, or a set a clear
         forgot since."""
         board = self.scoreboardNumber
+        self._LoadAnswered(seq)
         with SetFollowService._lock:
             if SetFollowService._loads.get(board) != seq:
                 return
@@ -427,6 +470,13 @@ class SetFollowService:
         host = self._Host()
 
         def run():
+            try:
+                return apply()
+            finally:
+                if _request is not None:
+                    self._LoadAnswered(_request)
+
+        def apply():
             if _request is not None and self._Superseded(_request):
                 return None
             if SetLoadService.IsStaleUpdate(
@@ -495,7 +545,8 @@ class SetFollowService:
                 logger.info(f"score.{board}: the last poll's update has not "
                             "answered yet; this tick fetches nothing")
                 return
-            self._RequestMatch(data.get("id"), False, False, tick=True)
+            if not self._IsOnAir(data.get("id")):
+                self._RequestMatch(data.get("id"), False, False, tick=True)
             self._Fetcher().StreamQueue()
             if data.get("auto_update") in ("stream", "station"):
                 self._Resolve()
@@ -520,6 +571,69 @@ class SetFollowService:
                 SetFollowService.changes.notify(board)
 
         self._Host().Run(run)
+
+    # ── the next match starts (NextMatchService) ─────────────────────────
+
+    def HandOver(self, shown, keptBestOf):
+        """In the host: the set prepared on this board (11 / 12) goes on
+        board `shown` (its SetFollowService), and this board is left for the
+        match after it.
+
+        `shown` has it as if loaded by hand: whatever was still to answer for
+        its set before is dropped, and the set is polled for its score when
+        polling is on. A match prepared without a set leaves it polling
+        nothing. The station it followed is kept, as through a set loaded by
+        hand.
+
+        This board goes on following a station / stream, a lookup still to
+        answer included -- its next set loads here (_IsOnAir) -- unless a set
+        loaded by hand since is what it had.
+        `keptBestOf`: the set length left on it, for Snapshot (0: none)."""
+        setId = self.setLoad.setShown
+        cls, board = SetFollowService, self.scoreboardNumber
+
+        shown._Bump()
+        changed = shown.setLoad.lastSetSelected != setId
+        shown.setLoad.lastSetSelected = setId
+        polls = setId is not None and self.Polling()
+        with cls._lock:
+            cls._loads[shown.scoreboardNumber] = cls._Next()
+            changed |= cls._keptBestOf.pop(
+                shown.scoreboardNumber, None) is not None
+            if not polls:
+                changed |= cls._polls.pop(
+                    shown.scoreboardNumber, None) is not None
+        if polls:
+            shown._StartPoll({"id": setId, "auto_update": "set"})
+        else:
+            self._Fetcher().Poll(shown.scoreboardNumber)
+            if changed:
+                cls.changes.notify(shown.scoreboardNumber)
+
+        kept = (None, keptBestOf) if keptBestOf > 0 else None
+        with cls._lock:
+            poll = cls._polls.get(board)
+            station = cls._stations.get(board)
+            follows = station is not None and board not in cls._byHand
+            cls._byHand.discard(board)
+            changed = setId is not None or cls._keptBestOf.get(board) != kept
+            if not follows:
+                changed |= cls._polls.pop(board, None) is not None
+                changed |= cls._stations.pop(board, None) is not None
+            cls._keptBestOf.pop(board, None)
+            if kept is not None:
+                cls._keptBestOf[board] = kept
+        if not follows:
+            self._Bump()
+            self._Fetcher().Poll(board)
+        elif poll is not None and poll["mode"] == "set":
+            # Of the set loaded by hand before the station was chosen, whose
+            # lookup has not answered yet: the station's from now on.
+            self._StartPoll({"id": poll["data"].get("id"),
+                             "auto_update": station.get("type")})
+        self.setLoad.ClearSetTracking()
+        if changed:
+            cls.changes.notify(board)
 
     # ── stations and streams ─────────────────────────────────────────────
 
@@ -560,9 +674,13 @@ class SetFollowService:
         channel's set already when it is that one (the auto-update switch
         turned on over a set loaded by hand), and is not cleared for it."""
         changed = reload and self.setLoad.lastSetSelected is not None
-        if reload:
+        if reload and self.Loading():
+            # Its answer is dropped, and the board stays cleared for it.
             self.setLoad.lastSetSelected = None
+        elif reload:
+            self.setLoad.ReloadNext()
         with SetFollowService._lock:
+            SetFollowService._byHand.discard(self.scoreboardNumber)
             if SetFollowService._stations.get(
                     self.scoreboardNumber) != station:
                 changed = True
@@ -622,7 +740,7 @@ class SetFollowService:
     # ── a payload into the state (the board's ChangeSetData) ────────────
 
     def ApplySetPayload(self, data):
-        """Apply a set payload to the board (1 or 2), in one save cycle.
+        """Apply a set payload to the board, in one save cycle.
 
         A fetched set, a POST /score: the match information, the scores,
         the set length, the losers flags, the bracket type, and either the
@@ -808,14 +926,19 @@ class SetFollowService:
         and every answer still in flight for it. Used when discarding a
         pending set load and when the test harness rebuilds boards."""
         with cls._lock:
-            for store in (cls._polls, cls._stations, cls._keptBestOf):
+            for store in (cls._polls, cls._stations, cls._keptBestOf,
+                          cls._loading):
                 if board is None:
                     store.clear()
                 else:
                     store.pop(AutonaActions._asInt(board, board), None)
+            if board is None:
+                cls._byHand.clear()
+            else:
+                cls._byHand.discard(AutonaActions._asInt(board, board))
             numbers = ({AutonaActions._asInt(board, board)}
                        if board is not None else
-                       set(AutonaActions.SCORE_BOARDS) | set(cls._lookups)
+                       set(AutonaActions.EDIT_BOARDS) | set(cls._lookups)
                        | set(cls._loads))
             # Moved on, not dropped: a number back at 0 would let a lookup
             # or a fetch asked for before pass.
@@ -825,7 +948,7 @@ class SetFollowService:
         SetLoadService.ForgetLastSets(board)
         if cls.fetcher is not None:
             for number in ((board,) if board is not None
-                           else AutonaActions.SCORE_BOARDS):
+                           else AutonaActions.EDIT_BOARDS):
                 cls.fetcher.Poll(AutonaActions._asInt(number, number))
 
 

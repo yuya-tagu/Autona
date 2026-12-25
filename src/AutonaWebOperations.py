@@ -126,6 +126,7 @@ from .core.CrewBattleService import CrewBattleService
 from .core.DictHelper import qvariantmap_copy
 from .core.GameAssetCatalog import GameAssetCatalog
 from .core.MatchNameCandidates import MatchNameCandidates
+from .core.NextMatchService import NextMatchService
 from .core.SettingsManager import SettingsManager
 from .core.SetFollowService import SaveRecord, SetFollowService
 from .core.SetLoadService import SetLoadService
@@ -154,8 +155,9 @@ NOT_AVAILABLE_MESSAGE = "not available in headless"
 # What an operation that needed the GUI thread answers once that thread will
 # not run it any more (the app is shutting down; ADR-005 S3f-4 review).
 SHUTTING_DOWN_MESSAGE = "the app is shutting down"
-# What an operation on a board no shell has (neither 1/2 nor the crew board)
-# answers, in both shells (`_require_board`, ADR-005 S4x review).
+# What an operation on a board no shell has (neither 1/2 nor the crew board;
+# an edit takes 11 / 12 as well: `_require_edit_board`) answers, in both
+# shells (`_require_board`, ADR-005 S4x review).
 NO_SUCH_BOARD_MESSAGE = "scoreboard {board} does not exist"
 
 
@@ -231,8 +233,9 @@ class BoardHost:
     that did nothing once the widgets were gone.
 
     Nothing is built: core makes every board at launch in both shells
-    (AutonaActions.MakeBoards). A board no shell has (neither 1/2 nor the
-    crew board) is refused by the operations themselves (NotAvailable).
+    (AutonaActions.MakeBoards). A board no shell has (none of
+    AutonaActions.BOARDS) is refused by the operations themselves
+    (NotAvailable).
     """
 
     def __init__(self):
@@ -304,8 +307,8 @@ class BoardHost:
         the Qt SCORE, S4ac-3). The statistics are the operation's
         (AutonaActions.ClearPlayers, ADR-005 S3e-5). Any other board is
         refused before anything is written."""
-        number = _require_board(board)
-        if number not in AutonaActions.SCORE_BOARDS:
+        number = _require_edit_board(board)
+        if number not in AutonaActions.EDIT_BOARDS:
             # The crew board's members are CrewBattleService.ClearCrew's.
             raise NotAvailable(f"scoreboard {number} has no player slots")
         AutonaActions.instance.ClearPlayers(board, no_mains)
@@ -327,7 +330,7 @@ class BoardHost:
         and there was none here); only boards 1/2 load sets. The same in
         both shells since ADR-005 S4x: the desktop's read it from the built
         board (building it first) and raised for the crew board."""
-        if _board(board) not in AutonaActions.SCORE_BOARDS:
+        if _board(board) not in AutonaActions.EDIT_BOARDS:
             return None
         return SetLoadService(_board(board)).lastSetSelected
 
@@ -405,6 +408,16 @@ def _require_board(scoreboard):
     return board
 
 
+def _require_edit_board(scoreboard):
+    """_require_board for an edit, a set load or a follow: the boards a next
+    match is prepared on (11 / 12) take those too. Not what reads or shows a
+    published board (get_scoreboard, the statistics, the thumbnail, the set
+    window): those keep _require_board."""
+    if _board(scoreboard) in AutonaActions.EDIT_BOARDS:
+        return _board(scoreboard)
+    return _require_board(scoreboard)
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # core-direct
 # ═══════════════════════════════════════════════════════════════════════
@@ -475,6 +488,13 @@ def apply_changes(scoreboard):
     # desktop 反映 button / hotkey performs. Pure state.
     AutonaActions.instance.ApplyChanges(scoreboard)
     return "OK"
+
+
+def start_next(scoreboard):
+    """Put the match prepared for board 1/2 on it and publish it
+    (NextMatchService.Start): None, or that service's refusal (nothing
+    written)."""
+    return boardHost.Run(lambda: NextMatchService(_board(scoreboard)).Start())
 
 
 def discard_changes(scoreboard):
@@ -1714,13 +1734,17 @@ def turn_mods_off():
 # ── the battle format (ADR-005 S4x) ──────────────────────────────────────
 
 def get_battle_format():
-    """{"format", "board"}: the battle format in force ("singles" / "team" /
-    "crew", AutonaActions.ResolveBattleFormat -- the legacy team_mode
-    fallback included) and the board it shows (ActiveBoard, /api/v1/health's
-    activeBoard). A setting: read on the calling thread."""
+    """{"format", "board", "nextBoard"}: the battle format in force ("singles"
+    / "team" / "crew", AutonaActions.ResolveBattleFormat -- the legacy
+    team_mode fallback included), the board it shows (ActiveBoard,
+    /api/v1/health's activeBoard) and the board its next match is prepared on
+    (None: the crew board has none). A setting: read on the calling
+    thread."""
     actions = AutonaActions.instance
     fmt = actions.ResolveBattleFormat()
-    return {"format": fmt, "board": AutonaActions.FORMAT_BOARDS[fmt]}
+    board = AutonaActions.FORMAT_BOARDS[fmt]
+    return {"format": fmt, "board": board,
+            "nextBoard": AutonaActions.NEXT_BOARDS.get(board)}
 
 
 def set_battle_format(fmt):
@@ -1782,7 +1806,7 @@ def set_route(scoreboard, bestOf=None, phase=None, pool=None, match=None,
             # refused before anything is written, as it was when the counts
             # were the board's widgets (503, legacy / Socket.IO / v1 alike)
             # -- not answered OK having changed nothing.
-            _require_board(scoreboard)
+            _require_edit_board(scoreboard)
 
         # Parse everything first: a bad value in a later field must not
         # leave the earlier ones written. The number is still parsed on the
@@ -1850,7 +1874,7 @@ def set_route(scoreboard, bestOf=None, phase=None, pool=None, match=None,
             if teamIdx is not None:
                 board = _board(scoreboard)
                 idx = teamIdx
-                if idx in (1, 2) and board in AutonaActions.SCORE_BOARDS:
+                if idx in (1, 2) and board in AutonaActions.EDIT_BOARDS:
                     with StateManager.SaveBlock():
                         if AutonaActions.instance.SetTeamName(
                                 scoreboard, idx, teamName):
@@ -1896,7 +1920,7 @@ def _apply_set_fields(scoreboard, payload):
     refused it the same way, and the desktop failed on the board it does
     not have (500).
     """
-    board = _require_board(scoreboard)
+    board = _require_edit_board(scoreboard)
     if board == CREW_BOARD:
         CrewBattleService(CREW_BOARD).ApplySetData(payload)
         return
@@ -1924,7 +1948,7 @@ def set_team_losers(scoreboard, team, value):
 
     def run():
         board = _board(scoreboard)
-        if board not in AutonaActions.SCORE_BOARDS:
+        if board not in AutonaActions.EDIT_BOARDS:
             return f"ERROR: scoreboard {scoreboard} is not available"
         with StateManager.SaveBlock():
             SetLoadService(board).ApplyMatchInfo({})
@@ -1942,7 +1966,7 @@ def swap_teams(scoreboard):
     host = boardHost
 
     def run():
-        board = _require_board(scoreboard)
+        board = _require_edit_board(scoreboard)
         if board == CREW_BOARD:
             CrewBattleService(CREW_BOARD).SwapTeams()
         else:
@@ -2004,7 +2028,7 @@ def reset_scores(scoreboard):
     host = boardHost
 
     def run():
-        board = _require_board(scoreboard)
+        board = _require_edit_board(scoreboard)
         if board != CREW_BOARD:
             AutonaActions.instance.ResetScore(scoreboard)
             return "OK"
@@ -2035,7 +2059,7 @@ def _reset_match(scoreboard):
         if AutonaActions.instance.ResetMatch(scoreboard):
             AutonaActions.instance.SetBestOf(scoreboard, 0)
             return
-    _require_board(scoreboard)
+    _require_edit_board(scoreboard)
 
 
 def _clear_players(host, scoreboard):
@@ -2061,7 +2085,7 @@ def reset_match(scoreboard):
     host = boardHost
 
     def run():
-        _require_board(scoreboard)
+        _require_edit_board(scoreboard)
         _reset_match(scoreboard)
         return "OK"
 
@@ -2090,7 +2114,7 @@ def clear_all(scoreboard):
     host = boardHost
 
     def run():
-        _require_board(scoreboard)
+        _require_edit_board(scoreboard)
         with StateManager.SaveBlock():
             _reset_match(scoreboard)
             _reset_counts(host, scoreboard)
@@ -2279,7 +2303,7 @@ def update_player(scoreboard, team, player, data):
     def run():
         board = _board(scoreboard)
         team_, player_ = int(team), int(player)
-        if board not in AutonaActions.SCORE_BOARDS:
+        if board not in AutonaActions.EDIT_BOARDS:
             return False, None
         path = _player_path(board, team_, player_)
         if path is None:
@@ -2303,8 +2327,8 @@ def _edit_slot(scoreboard, team, player, edit):
     host = boardHost
 
     def run():
-        board = _require_board(scoreboard)
-        if board not in AutonaActions.SCORE_BOARDS:
+        board = _require_edit_board(scoreboard)
+        if board not in AutonaActions.EDIT_BOARDS:
             raise NotAvailable(f"scoreboard {scoreboard} has no player slots")
         path = _player_path(board, int(team), int(player))
         if path is None:
@@ -2352,8 +2376,8 @@ def update_match(scoreboard, fields):
     host = boardHost
 
     def run():
-        board = _require_board(scoreboard)
-        if board not in AutonaActions.SCORE_BOARDS:
+        board = _require_edit_board(scoreboard)
+        if board not in AutonaActions.EDIT_BOARDS:
             raise NotAvailable(f"scoreboard {scoreboard} has no match bar")
         actions = AutonaActions.instance
         with StateManager.SaveBlock():
@@ -2407,11 +2431,11 @@ def set_team_data(scoreboard, team, player, data):
                      f"player {player} not written: {e}")
 
     def run():
-        board = _require_board(scoreboard)
+        board = _require_edit_board(scoreboard)
         record = None
         with StateManager.SaveBlock():
             _apply_set_fields(scoreboard, payload)
-            if board in AutonaActions.SCORE_BOARDS and team and player:
+            if board in AutonaActions.EDIT_BOARDS and team and player:
                 try:
                     team_, player_ = int(team), int(player)
                     path = _player_path(board, team_, player_)
@@ -2472,8 +2496,8 @@ def _load_player_record(scoreboard, lookup, team, player, no_mains):
     def run():
         # A board no shell has: 503 (ADR-005 S4x review); the crew board
         # raises, as it always did.
-        board = _require_board(scoreboard)
-        if board not in AutonaActions.SCORE_BOARDS:
+        board = _require_edit_board(scoreboard)
+        if board not in AutonaActions.EDIT_BOARDS:
             raise ValueError(f"scoreboard {scoreboard} has no player slots")
         team_, player_ = (_parse_int(team, "team"),
                           _parse_int(player, "player"))
@@ -2663,8 +2687,8 @@ def get_set(scoreboard):
 def _set_board(scoreboard):
     # A board no shell has: 503, as every board operation (ADR-005 S4x
     # review). The crew board raises below (500), as it always did.
-    board = _require_board(scoreboard)
-    if board not in AutonaActions.SCORE_BOARDS:
+    board = _require_edit_board(scoreboard)
+    if board not in AutonaActions.EDIT_BOARDS:
         raise ValueError(f"scoreboard {scoreboard} does not load sets")
     return SetFollowService(board)
 
@@ -2790,7 +2814,7 @@ def get_follow(scoreboard):
     """What board 1/2 follows (SetFollowService.Snapshot). On the calling
     thread, and builds nothing: a board never built follows nothing."""
     board = _board(scoreboard)
-    if board not in AutonaActions.SCORE_BOARDS:
+    if board not in AutonaActions.EDIT_BOARDS:
         raise ValueError(f"scoreboard {scoreboard} does not load sets")
     return SetFollowService(board).Snapshot()
 
@@ -2812,7 +2836,7 @@ def stop_follow(scoreboard):
     the host whether the board was built first, and the desktop's could say
     no until S4ac-1."""
     board = _board(scoreboard)
-    if board not in AutonaActions.SCORE_BOARDS:
+    if board not in AutonaActions.EDIT_BOARDS:
         raise ValueError(f"scoreboard {scoreboard} does not load sets")
     boardHost.Run(lambda: SetFollowService(board).StopFollowing(forget=True))
 

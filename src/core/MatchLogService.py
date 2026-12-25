@@ -539,11 +539,16 @@ class MatchLogService:
             # The first change followed: the record so far is what the
             # board showed when the following started.
             record = self._record = _Record(previous, "")
-        if shown.swapped != previous.swapped:
+        swapped = shown.swapped != previous.swapped
+        if swapped:
             record.SwapSides()
         if shown.game != previous.game:
             record.ChangeGame(shown.game)
         if self._Begins(record, shown, setChanged):
+            if swapped:
+                # The new match's sides (a prepared one started,
+                # NextMatchService), not a swap of the one that ends.
+                record.SwapSides()
             self._Close(now)
             inherits = (not setChanged and bool(shown.setId)
                         and shown.setId == record.setId)

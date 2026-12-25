@@ -264,6 +264,7 @@ EXPECTED_API_V1_ROUTES = [
     ('/api/v1/scoreboards/<int:n>:reset-all', 'api_v1.reset_all', 'OPTIONS,POST'),
     ('/api/v1/scoreboards/<int:n>:reset-match', 'api_v1.reset_match', 'OPTIONS,POST'),
     ('/api/v1/scoreboards/<int:n>:reset-players', 'api_v1.reset_players', 'OPTIONS,POST'),
+    ('/api/v1/scoreboards/<int:n>:start-next', 'api_v1.start_next', 'OPTIONS,POST'),
     ('/api/v1/scoreboards/<int:n>:stop-follow', 'api_v1.stop_follow', 'OPTIONS,POST'),
     ('/api/v1/scoreboards/<int:n>:swap-teams', 'api_v1.swap_teams', 'OPTIONS,POST'),
     # The settings page (ADR-005 S4ae).
@@ -900,7 +901,8 @@ def test_the_classification_follows_the_rules():
     # the Hivee API key's save and removal (v1 78 of 168), the post
     # templates and scoreboard discard (v1 80 of 171), and the caster
     # roster's protected read, save and delete (v1 82 of 174), plus the
-    # archive compatibility preview (SHELL).
+    # archive compatibility preview (SHELL), and the prepared match's start
+    # (v1 83 of 176).
     # A change here is a change of the policy.
     # (The render's held images, ADR-007 D4, are a class of their own.)
     legacy = [e for _r, e, _m in EXPECTED_ROUTES
@@ -911,8 +913,8 @@ def test_the_classification_follows_the_rules():
     assert sum(k == WebAccess.WRITE
                for k in WebAccess.EVENT_ACCESS.values()) == 26
     assert sum(access[e] == WebAccess.WRITE
-               for _r, e, _m in EXPECTED_API_V1_ROUTES) == 82
-    assert len(EXPECTED_API_V1_ROUTES) == 175
+               for _r, e, _m in EXPECTED_API_V1_ROUTES) == 83
+    assert len(EXPECTED_API_V1_ROUTES) == 176
 
 
 def test_an_unknown_endpoint_or_event_is_guarded():

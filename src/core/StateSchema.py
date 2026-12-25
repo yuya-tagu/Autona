@@ -164,7 +164,9 @@ STALE_KEYS = (
 # ── Keypath catalog ──────────────────────────────────────────────────────
 #
 # The source of truth for the key tree (Design.md §3.1.2 keeps only the roots), verified against the writers in src/
-# Placeholders: {N} board 1..3, {T} team 1..2, {M} player index, {K}
+# Placeholders: {N} board 1..3 (11 / 12, where the next match of 1 / 2 is
+# prepared, have the same keys, in the live state only: never published,
+# AutonaActions.NEXT_BOARDS), {T} team 1..2, {M} player index, {K}
 # character index, {I} a list index. Index segments are always *strings* in
 # the state ("1", not 1) -- pitfalls #3.
 
@@ -345,7 +347,9 @@ SCORE_CREW_PLAYER_KEYS = (
 
 # Board-independent, written from the loaded set and read by AutonaStatsUtil
 # for the upset-factor math. Not under score.{N} -- and wiped together with
-# the rest of `score` by ResetScoreRoot (once per launch).
+# the rest of `score` by ResetScoreRoot (once per launch). The set of a match
+# being prepared keeps its own in score.{11|12}.bracket_type, which becomes this
+# one when the match starts (SetLoadService.ApplyBracketType).
 SCORE_SHARED_KEYS = ("bracket_type",)
 
 # Whether a game is selected (ADR-005 S-final SF-5b-1): True from a load

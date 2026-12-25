@@ -79,6 +79,9 @@ class SetLoadService:
     # own instance and must see the same one -- it was the board's instance
     # attribute, so with no board there was none.
     _lastSets = {}
+    # {board: set id}: the set still shown though it is to be loaded again
+    # (ReloadNext).
+    _reloading = {}
 
     def __init__(self, scoreboardNumber):
         self.scoreboardNumber = scoreboardNumber
@@ -97,10 +100,27 @@ class SetLoadService:
 
     @lastSetSelected.setter
     def lastSetSelected(self, value):
+        SetLoadService._reloading.pop(self._boardKey(), None)
         if value is None:
             SetLoadService._lastSets.pop(self._boardKey(), None)
         else:
             SetLoadService._lastSets[self._boardKey()] = value
+
+    def ReloadNext(self):
+        """Forget the set loaded last so that the next one loads whichever it
+        is, the board still showing this one (a station chosen afresh)."""
+        shown = self.setShown
+        self.lastSetSelected = None
+        if shown is not None:
+            SetLoadService._reloading[self._boardKey()] = shown
+
+    @property
+    def setShown(self):
+        """The set whose match the board shows: `lastSetSelected`, also
+        while it is to be loaded again. None after a clear."""
+        key = self._boardKey()
+        return SetLoadService._lastSets.get(
+            key, SetLoadService._reloading.get(key))
 
     def _boardKey(self):
         return AutonaActions._asInt(self.scoreboardNumber,
@@ -109,10 +129,11 @@ class SetLoadService:
     @classmethod
     def ForgetLastSets(cls, board=None):
         """Forget the set board `board` (every board: None) loaded last."""
-        if board is None:
-            cls._lastSets.clear()
-        else:
-            cls._lastSets.pop(AutonaActions._asInt(board, board), None)
+        for store in (cls._lastSets, cls._reloading):
+            if board is None:
+                store.clear()
+            else:
+                store.pop(AutonaActions._asInt(board, board), None)
 
     # ── key paths ────────────────────────────────────────────────────────
 
@@ -370,7 +391,10 @@ class SetLoadService:
 
         ``score.bracket_type`` sits beside the boards rather than inside one
         (AutonaStatsUtil reads it for the upset-factor math), so it is
-        outside every held prefix and publishes immediately.
+        outside every held prefix and publishes immediately. The set of a
+        match being prepared must not change it: its bracket type waits in
+        ``score.{n}.bracket_type`` until the match starts
+        (NextMatchService).
 
         The write is skipped when the value is unchanged (an identical Set
         still runs a save cycle, and a full-state diff when a held board is
@@ -382,7 +406,10 @@ class SetLoadService:
         """
         if not isinstance(data, dict) or not data.get("bracket_type"):
             return False
-        StateManager.SetIfChanged("score.bracket_type", data.get("bracket_type"))
+        key = f"{self.prefix}.bracket_type" \
+            if StateManager.IsUnpublished(self.prefix) \
+            else "score.bracket_type"
+        StateManager.SetIfChanged(key, data.get("bracket_type"))
         return True
 
     # ── set lifecycle (which set this board is following) ────────────────

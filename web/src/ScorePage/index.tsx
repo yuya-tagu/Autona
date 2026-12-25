@@ -81,6 +81,7 @@ import {
     PreparePanel,
     ScorePanel,
     ScoreTab,
+    firstTo,
     readTab,
     saveTab,
 } from "./Match";
@@ -98,7 +99,10 @@ import {
 // cards with BEST OF and the scores between them, the crew board's crews --
 // with its 反映 (a bar at the window's bottom) and its X post. Boards 1/2 are
 // shown on two tabs, the same page but for the scores: preparing the next
-// match, a note stands in their place. Shown in the desktop app's shared web view and
+// match, a note stands in their place. The next match is a board of its own
+// (GET /battle-format's nextBoard): it is on no output, 反映 does not concern
+// it, and the match under way goes on meanwhile. It replaces that one when it
+// is started (POST /scoreboards/{n}:start-next). Shown in the desktop app's shared web view and
 // in a browser alike. It writes through /api/v1 only, one write at a time
 // (useSerialRequests), and draws:
 //
@@ -110,6 +114,7 @@ import {
 //   Another board's notice says whether that one has edits waiting: the page
 //   offers to apply them. With canHold, a switch (PATCH /settings/general
 //   apply_immediately) turns the holding off and on; `held` follows it.
+// - the next match: the same route of its own board, in both shells.
 // - any other board (the crew board, every headless board): the published
 //   state the page follows (the redux store's deltas), as every page does.
 // - boards 1/2's set selection (S4ab, SetSelection.tsx): 大会から試合を取得
@@ -146,6 +151,8 @@ interface Envelope<T> {
 interface BattleFormat {
     format: string;
     board: number;
+    // Where the board's next match is prepared (none on the crew board).
+    nextBoard: number | null;
 }
 
 // GET /scoreboards/{n}/pending, for board `board`.
@@ -349,6 +356,73 @@ function useNoticedRead<T>(path: string | null,
     return read;
 }
 
+interface Follow {
+    board: number;
+    poll: Poll | null;
+    // The set length the set loaded last left as it was, having none.
+    bestOfKept: unknown;
+    // When it was read (Date.now()).
+    at: number;
+}
+
+// What board `n` follows (the Qt board's timer row), and its reading again.
+// null: no such board, or not read yet.
+function useFollow(n: number | null): [Follow | null, () => void] {
+    const [follow, setFollow] = React.useState<Follow | null>(null);
+    const read = useNoticedRead<unknown>(
+        n === null ? null : `/api/v1/scoreboards/${n}/follow`,
+        (data) => setFollow({board: n!, poll: readPoll(data),
+                             bestOfKept: fields(data).bestOfKept,
+                             at: Date.now()}),
+        // The row stays as last read (READ: no token is asked for).
+        (error) => console.error(error));
+    return [follow?.board === n ? follow : null, read];
+}
+
+interface NextMatch {
+    // null: not read (yet).
+    data: Fields | null;
+    // Why the newest read failed, if it did.
+    failed: "token" | "other" | null;
+    read: () => void;
+}
+
+// The next match, as prepared on board `n` (null: the board has none).
+function useNextMatch(n: number | null, tellToken: () => void): NextMatch {
+    const [known, setKnown] = React.useState<{
+        board: number; data: Fields | null;
+        failed: NextMatch["failed"]} | null>(null);
+    const read = useNoticedRead<PendingAnswer>(
+        n === null ? null : `/api/v1/scoreboards/${n}/pending`,
+        (data) => setKnown({board: n!, data: fields(data.board),
+                            failed: null}),
+        (error) => {
+            const status = apiErrorStatus(error);
+            const token = status === 401 || status === 403;
+            if (token) {
+                tellToken();
+            } else {
+                console.error(error);
+            }
+            setKnown((before) => ({
+                board: n!,
+                data: before?.board === n ? before!.data : null,
+                failed: token ? "token" : "other"}));
+        });
+    const mine = known?.board === n ? known : null;
+    return {data: mine?.data ?? null, failed: mine?.failed ?? null, read};
+}
+
+// Whether the match drawn is neither finished nor yet to begin. Without a set
+// length nothing tells.
+function underWay(board: Fields): boolean {
+    const [first, second] = ["1", "2"].map((team) =>
+        count(fields(fields(board.team)[team]).score));
+    const bestOf = count(board.best_of);
+    return bestOf > 0 && first + second > 0
+        && Math.max(first, second) < firstTo(bestOf);
+}
+
 function ScoreContent() {
     const {desktop, language} = usePanelShell();
     const liveScore = useSelector((state: ReduxState) => root(state).score);
@@ -404,6 +478,7 @@ function ScoreContent() {
     const [postState, setPostState] = React.useState<PostState>("loading");
     const [missing, setMissing] = React.useState<string[] | null>(null);
     const [confirmingReset, setConfirmingReset] = React.useState(false);
+    const [confirmingStart, setConfirmingStart] = React.useState(false);
     const [inputVersion, resetInputs] = React.useReducer((n) => n + 1, 0);
     const discarding = React.useRef<number | null>(null);
     const [tab, setTab] = React.useState<ScoreTab>(readTab);
@@ -420,14 +495,14 @@ function ScoreContent() {
     // How many reads of the format have ended (answered or failed).
     const [formatReads, setFormatReads] = React.useState(0);
     const formatReadsRef = React.useRef(0);
-    // What board `board` follows, as read at `at` (Date.now()); `bestOfKept`:
-    // the set length the set loaded last left as it was, having none.
-    const [follow, setFollow] = React.useState<{board: number;
-                                                poll: Poll | null;
-                                                bestOfKept: unknown;
-                                                at: number} | null>(null);
-    // The operator chose this set's length (or confirmed the kept one).
-    const [lengthChosen, setLengthChosen] = React.useState(false);
+    // board -> whether the operator chose its set's length (or confirmed the
+    // kept one).
+    const [lengthChosen, setLengthChosen] = React.useState<
+        Record<number, boolean>>({});
+    const chooseLength = React.useCallback((n: number, chosen: boolean) => {
+        setLengthChosen((known) => ((known[n] ?? false) === chosen ? known
+            : {...known, [n]: chosen}));
+    }, []);
 
     // A refusal for want of the access token is told once: every write
     // after it is refused too.
@@ -496,7 +571,9 @@ function ScoreContent() {
         "/api/v1/battle-format",
         (data) => {
             setFormatFailed(false);
-            setFormat({format: text(data.format), board: count(data.board, 1)});
+            setFormat({format: text(data.format), board: count(data.board, 1),
+                       nextBoard: typeof data.nextBoard === "number"
+                           ? data.nextBoard : null});
             formatReadEnded();
         },
         (error) => {
@@ -521,6 +598,12 @@ function ScoreContent() {
     const boardRef = React.useRef(board);
     boardRef.current = board;
     const held12 = board === 1 || board === 2;
+    const nextBoard = format?.nextBoard ?? null;
+    const nextBoardRef = React.useRef(nextBoard);
+    nextBoardRef.current = nextBoard;
+    const preparing = tab === "prepare" && nextBoard !== null;
+    // The board the page's fields are of: the tab's.
+    const target = preparing ? nextBoard! : board;
 
     // ── a held board's values ──
 
@@ -558,15 +641,14 @@ function ScoreContent() {
             setPendingError({board: n, token});
         });
 
-    // ── what board 1/2 follows (the Qt board's timer row) ──
+    // ── the next match, and what both boards follow ──
 
-    const readFollow = useNoticedRead<unknown>(
-        held12 ? `/api/v1/scoreboards/${board}/follow` : null,
-        (data) => setFollow({board: boardRef.current, poll: readPoll(data),
-                             bestOfKept: fields(data).bestOfKept,
-                             at: Date.now()}),
-        // The row stays as last read (READ: no token is asked for).
-        (error) => console.error(error));
+    const next = useNextMatch(nextBoard, tellToken);
+    const readNext = next.read;
+    const [liveFollow, readLiveFollow] = useFollow(held12 ? board : null);
+    const [nextFollow, readNextFollow] = useFollow(nextBoard);
+    const follow = preparing ? nextFollow : liveFollow;
+    const readFollow = preparing ? readNextFollow : readLiveFollow;
 
     // ── the boards not shown (only dirty: their values are not drawn) ──
 
@@ -615,13 +697,18 @@ function ScoreContent() {
             }
             if (n === boardRef.current) {
                 readPending();
+            } else if (n === nextBoardRef.current) {
+                readNext();
             } else if (n === 1 || n === 2) {
                 setDirtyByBoard((known) => ({...known, [n]: Boolean(notice.dirty)}));
             }
         };
         const onFollow = (message: unknown) => {
-            if (Number(fields(message).board) === boardRef.current) {
-                readFollow();
+            const n = Number(fields(message).board);
+            if (n === boardRef.current) {
+                readLiveFollow();
+            } else if (n === nextBoardRef.current) {
+                readNextFollow();
             }
         };
         socket.on("battle_format", onFormat);
@@ -632,7 +719,7 @@ function ScoreContent() {
             socket.off("scoreboard_pending", onPending);
             socket.off("scoreboard_follow", onFollow);
         };
-    }, [readFormat, readPending, readFollow]);
+    }, [readFormat, readPending, readNext, readLiveFollow, readNextFollow]);
 
     // Back from a lost connection: what was told meanwhile is not known.
     const lastStatus = React.useRef(status);
@@ -642,20 +729,26 @@ function ScoreContent() {
         if (status === "connected" && was !== "connected") {
             readFormat();
             readPending();
-            readFollow();
+            readNext();
+            readLiveFollow();
+            readNextFollow();
             readOthers();
         }
-    }, [status, readFormat, readPending, readFollow, readOthers]);
+    }, [status, readFormat, readPending, readNext, readLiveFollow,
+        readNextFollow, readOthers]);
 
-    const followPoll = held12 && follow?.board === board ? follow.poll : null;
+    const followPoll = follow?.poll ?? null;
     const followSeconds = useSecondsLeft(followPoll, follow?.at ?? 0,
                                          readFollow);
 
-    // Another board shown: its own windows (the Qt ones are each board's).
+    // Another board shown, or its next match: its own windows. One left open
+    // would load into, or reset, the one shown now.
     React.useEffect(() => {
         setSetsOpen(false);
         setStationsOpen(false);
-    }, [board]);
+        setConfirmingReset(false);
+        setConfirmingStart(false);
+    }, [target]);
 
     // ── the match bar's candidates ──
 
@@ -693,14 +786,21 @@ function ScoreContent() {
     const heldRef = React.useRef(held);
     heldRef.current = held;
     const published = liveScore?.[String(board)];
-    const drawn = held ? pending!.data
+    // The match under way, whichever tab is shown.
+    const live = held ? pending!.data
         : released?.board === board && released.state === published
             ? released.data : fields(published);
+    const drawn = preparing ? fields(next.data) : live;
     // Another set (or board): its length is another question.
-    const drawnSet = text(drawn.set_id);
+    const liveSet = text(live.set_id);
+    React.useEffect(() => chooseLength(board, false),
+                    [board, liveSet, chooseLength]);
+    const nextSet = text(fields(next.data).set_id);
     React.useEffect(() => {
-        setLengthChosen(false);
-    }, [board, drawnSet]);
+        if (nextBoard !== null) {
+            chooseLength(nextBoard, false);
+        }
+    }, [nextBoard, nextSet, chooseLength]);
     // Not for long: the state may have had them before the answer came.
     React.useEffect(() => {
         if (!released) {
@@ -717,7 +817,8 @@ function ScoreContent() {
     // there and offers to read them again, as for the first load.
     const pendingFailed = pendingError?.board === board && !pendingError.token;
     const pendingNeverRead = pendingFailed && pending?.board !== board;
-    const boardPath = `/api/v1/scoreboards/${board}`;
+    const boardPath = `/api/v1/scoreboards/${target}`;
+    const livePath = `/api/v1/scoreboards/${board}`;
     // 大会から試合を取得 can be pressed (below): boards 1/2 with a tournament.
     const setsOffered = held12 && text(tournament?.url) !== "";
     // The board is drawn (none of the returns below that wait or fail).
@@ -765,7 +866,8 @@ function ScoreContent() {
 
     // The bar at the bottom, told to what floats over the page (AppShell's
     // status box, the snackbars): they stand above it.
-    const barShown = shown && board !== 3 && applyShown;
+    // 反映 is the match's under way: not where the next one is prepared.
+    const barShown = shown && board !== 3 && applyShown && !preparing;
     React.useEffect(() => {
         if (!barShown) {
             return undefined;
@@ -891,16 +993,17 @@ function ScoreContent() {
     }, [serial, report, schedulePost]);
 
     // What the board is now, read in the write queue (after the writes
-    // before it): a held board's live values, else the published state.
+    // before it): the live values of a held board or of the next match's (it
+    // has no others), else the published state.
     const readLive = React.useCallback(async (path: string): Promise<Fields> => {
-        if (heldRef.current) {
+        if (heldRef.current || preparing) {
             const answer = await apiGetJson<Envelope<{board?: unknown}>>(
                 `${path}/pending`, WRITE_OPTIONS);
             return fields(answer.data?.board);
         }
         const answer = await apiGetJson<Envelope<unknown>>(path, WRITE_OPTIONS);
         return fields(answer.data);
-    }, []);
+    }, [preparing]);
 
     // Fire and forget: what it came to has been told.
     const run = React.useCallback(<T,>(request: () => Promise<T>,
@@ -1047,14 +1150,37 @@ function ScoreContent() {
         leaveField();
         run(() => apiPost(`/api/v1/scoreboards/${n}:apply`, {}, WRITE_OPTIONS));
     }, [run]);
-    // From the preparation to the match, once what waits is applied (the
-    // field being typed included). Asked whether or not `dirty` is told yet:
-    // with nothing waiting :apply does nothing.
+    // The prepared match goes on the stream in place of the one under way
+    // (the field being typed included), and the page to it. Whether one is
+    // prepared is the server's to say: what was just typed may not be told
+    // here yet.
     const startMatch = React.useCallback(() => {
+        setConfirmingStart(false);
         leaveField();
-        write(() => apiPost(`${boardPath}:apply`, {}, WRITE_OPTIONS))
-            .then(() => chooseTab("live"), () => undefined);
-    }, [boardPath, chooseTab, write]);
+        write(() => apiPost(`${livePath}:start-next`, {}, WRITE_OPTIONS),
+              (status, code) => i18n.t(
+                  status !== 409 ? "request_failed"
+                      : code === "NOT_READY" ? "score_start_loading"
+                      : "score_start_nothing"))
+            .then(() => {
+                if (!mounted.current) {
+                    return;
+                }
+                // The length the next match got from this one.
+                if (nextBoardRef.current !== null) {
+                    chooseLength(nextBoardRef.current, false);
+                }
+                readPending();
+                chooseTab("live");
+            }, () => undefined);
+    }, [livePath, chooseLength, chooseTab, readPending, write]);
+    // What starting it now would cut short or lose is asked about first.
+    const startAsks = [
+        ...(underWay(live) ? [i18n.t("score_start_under_way", {
+            score1: count(fields(fields(live.team)["1"]).score),
+            score2: count(fields(fields(live.team)["2"]).score)})] : []),
+        ...(dirty ? [i18n.t("score_start_dirty")] : []),
+    ];
     const discardChanges = React.useCallback(() => {
         if (discarding.current === board) {
             return;
@@ -1075,9 +1201,9 @@ function ScoreContent() {
                 readPending();
             }
         };
-        write(() => apiPost(`${boardPath}:discard`, {confirm: true}, WRITE_OPTIONS))
+        write(() => apiPost(`${livePath}:discard`, {confirm: true}, WRITE_OPTIONS))
             .then(finish, finish);
-    }, [board, boardPath, readPending, write]);
+    }, [board, livePath, readPending, write]);
 
     React.useLayoutEffect(() => registerDiscardReceiver((asked) => {
         if (!desktop || !shown || !held || board !== asked) {
@@ -1103,7 +1229,7 @@ function ScoreContent() {
     // ── the X post ──
 
     // Read again soon after what it is made of changes.
-    const postSeen = JSON.stringify([board, drawn, text(tournament?.tournamentName),
+    const postSeen = JSON.stringify([board, live, text(tournament?.tournamentName),
                                      text(tournament?.displayTournamentName),
                                      text(tournament?.eventName), streamUrl]);
     postSeenRef.current = postSeen;
@@ -1242,7 +1368,7 @@ function ScoreContent() {
         <>
             <SetDialog
                 open={setsOpen && held12}
-                board={board}
+                board={target}
                 write={write}
                 onClose={() => setSetsOpen(false)}
                 onTrack={() => {
@@ -1252,7 +1378,7 @@ function ScoreContent() {
             />
             <StationDialog
                 open={stationsOpen && held12}
-                board={board}
+                board={target}
                 write={write}
                 onClose={() => setStationsOpen(false)}
             />
@@ -1304,12 +1430,12 @@ function ScoreContent() {
     // more than one player in team 1.
     const named = board === 2 || slots1.length > 1;
     const crewMembers = count(team1.memberNum, 1);
-    const preparing = tab === "prepare";
     const bestOf = count(drawn.best_of);
 
     // What a held board has and the stream does not is marked. Nothing to
-    // compare with (not held, or nothing published yet): nothing is.
-    const known = held && published ? fields(published) : null;
+    // compare with (not held, nothing published yet, or the next match, which
+    // is not there at all): nothing is.
+    const known = held && published && !preparing ? fields(published) : null;
     const changed = (key: string) => known !== null
         && text(drawn[key]) !== text(known[key]);
     const knownTeam = (team: number) => (known === null ? null
@@ -1319,13 +1445,14 @@ function ScoreContent() {
         return shownTeam !== null && count(shownTeam.score) !== scores[team - 1];
     };
 
-    // The set loaded brought no length: the board has the match before's,
-    // until it is chosen, or this match is under way (a held board: applied;
-    // else: has a score).
-    const bestOfKept = follow?.board === board && bestOf > 0
-        && follow.bestOfKept === bestOf && !lengthChosen
-        && (held ? text(fields(published).set_id) !== text(drawn.set_id)
-            : scores[0] + scores[1] === 0);
+    // The set loaded brought no length, or the next match has none of its own
+    // yet: the board has the match before's, until it is chosen, or this match
+    // is under way (a held board: applied; else: has a score).
+    const bestOfKept = follow !== null && bestOf > 0
+        && follow.bestOfKept === bestOf && !lengthChosen[target]
+        && (preparing
+            || (held ? text(fields(published).set_id) !== text(drawn.set_id)
+                : scores[0] + scores[1] === 0));
 
     const teamColumn = (team: number, data: Fields, slots: string[]) => {
         const shownTeam = knownTeam(team);
@@ -1335,7 +1462,7 @@ function ScoreContent() {
                       sendLosers={sendLosers}>
                 {slots.map((slot) => (
                     <PlayerCard
-                        key={`${board}-${team}-${slot}`}
+                        key={`${target}-${team}-${slot}`}
                         team={team}
                         slot={Number(slot)}
                         slots={slots.length}
@@ -1383,13 +1510,15 @@ function ScoreContent() {
             <BestOfField value={bestOf} kept={bestOfKept}
                          changed={known !== null
                              && count(known.best_of) !== bestOf}
-                         onConfirm={() => setLengthChosen(true)}
+                         onConfirm={() => chooseLength(target, true)}
                          send={sendBestOf}/>
             {teamColumn(1, team1, slots1)}
             {teamColumn(2, team2, slots2)}
             {preparing ? (
-                <PreparePanel held={held} direct={!held && !tokenRefused}
-                              scores={scores} onStart={startMatch}/>
+                <PreparePanel scores={scores}
+                              onStart={startAsks.length > 0
+                                  ? () => setConfirmingStart(true)
+                                  : startMatch}/>
             ) : (
                 <ScorePanel
                     scores={scores}
@@ -1487,7 +1616,7 @@ function ScoreContent() {
                         <Box component="h2" sx={visuallyHidden}>
                             {i18n.t("score_section")}
                         </Box>
-                        <Tabs value={tab}
+                        <Tabs value={preparing ? "prepare" : "live"}
                               onChange={(_event, next: ScoreTab) =>
                                   chooseTab(next)}
                               aria-label={i18n.t("score_tabs")}
@@ -1510,8 +1639,10 @@ function ScoreContent() {
                     )}
                     <MoreMenu
                         items={[
-                            {key: "score_post", onPick: postToX,
-                             disabled: postState !== "ready" || making},
+                            // The post is of the match under way.
+                            ...(preparing ? []
+                                : [{key: "score_post", onPick: postToX,
+                                    disabled: postState !== "ready" || making}]),
                             ...(desktop && board !== 3
                                 ? [{key: "score_open_browser",
                                     onPick: () => {
@@ -1520,7 +1651,8 @@ function ScoreContent() {
                                             "_blank", "noopener");
                                     }}] : []),
                             ...(board !== 3
-                                ? [{key: "score_reset_all", danger: true,
+                                ? [{key: preparing ? "score_reset_next"
+                                        : "score_reset_all", danger: true,
                                     onPick: () => setConfirmingReset(true)}]
                                 : []),
                         ]}
@@ -1541,12 +1673,13 @@ function ScoreContent() {
                             board: i18n.t(`score_board_name_${other}`)})}
                     </Alert>
                 ))}
-                {pendingFailed && (
+                {(preparing ? next.failed === "other" : pendingFailed) && (
                     <Alert
                         severity="warning"
                         action={
                             <Button color="inherit" size="small"
-                                    onClick={readPending}>
+                                    onClick={preparing ? readNext
+                                        : readPending}>
                                 {i18n.t("score_reload")}
                             </Button>
                         }
@@ -1572,86 +1705,102 @@ function ScoreContent() {
                         {i18n.t("score_post_failed")}
                     </Alert>
                 )}
-                <Card variant="outlined" component="section"
-                      aria-label={i18n.t("score_section")} sx={{p: 1.25}}>
-                    <Stack spacing={1}>
-                        <Stack direction="row" flexWrap="wrap" useFlexGap
-                               columnGap={1} rowGap={1.25}>
-                            {/* In the page (S4ab): wherever it is open, not
-                                only in the desktop's shared view. On both
-                                tabs, and before a tournament is loaded too:
-                                it says then what it needs. */}
-                            {held12 && (
-                                <Stack direction="row" alignItems="center"
-                                       spacing={1}
-                                       sx={{flex: {xs: "1 0 100%",
-                                                   sm: setsOffered ? "none"
-                                                       : "1 0 100%"}}}>
-                                    <Button variant="outlined" size="small"
-                                            disabled={!setsOffered}
-                                            aria-describedby={setsOffered
-                                                ? undefined
-                                                : "score-open-sets-note"}
-                                            sx={{whiteSpace: "nowrap",
-                                                 flex: {xs: setsOffered ? 1
-                                                            : "none",
-                                                        sm: "none"}}}
-                                            onClick={() => setSetsOpen(true)}>
-                                        {i18n.t("score_open_sets")}
-                                    </Button>
-                                    {!setsOffered && (
-                                        <Typography id="score-open-sets-note"
-                                                    variant="caption"
-                                                    color="text.secondary"
-                                                    sx={{lineHeight: 1.3}}>
-                                            {i18n.t("score_open_sets_needs")}
-                                        </Typography>
-                                    )}
-                                </Stack>
-                            )}
-                            <MatchField
-                                label={i18n.t("score_match")}
-                                value={text(drawn.match)}
-                                send={(value) => sendMatch("match", value)}
-                                options={candidates.match}
-                                onOpen={readCandidates}
-                                flex="2 1 120px"
-                                changed={changed("match")}
-                            />
-                            <MatchField
-                                label={i18n.t("score_phase")}
-                                value={text(drawn.phase)}
-                                send={(value) => sendMatch("phase", value)}
-                                options={candidates.phase}
-                                onOpen={readCandidates}
-                                flex="1 1 90px"
-                                changed={changed("phase")}
-                            />
-                            <MatchField
-                                label={i18n.t("score_pool")}
-                                value={text(drawn.pool)}
-                                send={(value) => sendMatch("pool", value)}
-                                options={candidates.pool}
-                                onOpen={readCandidates}
-                                flex="1 1 90px"
-                                changed={changed("pool")}
-                            />
-                        </Stack>
-                        {/* The Qt board's timer row: shown while the board
-                            follows, with or without a tournament. */}
-                        {followPoll && (
-                            <FollowRow poll={followPoll}
-                                       seconds={followSeconds}
-                                       onCancel={stopFollow}/>
-                        )}
-                    </Stack>
-                </Card>
-
-                {board === 3 ? crewCards : (
+                {preparing && next.data === null ? (
                     <Box role="tabpanel" id="score-tabpanel"
-                         aria-labelledby={`score-tab-${tab}`}>
-                        {matchCard}
+                         aria-labelledby="score-tab-prepare" sx={{p: 1}}>
+                        {/* A failure of another kind is said above. */}
+                        {next.failed === "token"
+                            ? i18n.t("stream_token_required")
+                            : next.failed === null
+                                && <CircularProgress size={20}/>}
                     </Box>
+                ) : (
+                    // Each board's own inputs: what is typed in one is not
+                    // the other's.
+                    <React.Fragment key={target}>
+                    <Card variant="outlined" component="section"
+                          aria-label={i18n.t("score_section")} sx={{p: 1.25}}>
+                        <Stack spacing={1}>
+                            <Stack direction="row" flexWrap="wrap" useFlexGap
+                                   columnGap={1} rowGap={1.25}>
+                                {/* In the page (S4ab): wherever it is open, not
+                                    only in the desktop's shared view. On both
+                                    tabs, and before a tournament is loaded too:
+                                    it says then what it needs. */}
+                                {held12 && (
+                                    <Stack direction="row" alignItems="center"
+                                           spacing={1}
+                                           sx={{flex: {xs: "1 0 100%",
+                                                       sm: setsOffered ? "none"
+                                                           : "1 0 100%"}}}>
+                                        <Button variant="outlined" size="small"
+                                                disabled={!setsOffered}
+                                                aria-describedby={setsOffered
+                                                    ? undefined
+                                                    : "score-open-sets-note"}
+                                                sx={{whiteSpace: "nowrap",
+                                                     flex: {xs: setsOffered ? 1
+                                                                : "none",
+                                                            sm: "none"}}}
+                                                onClick={() => setSetsOpen(true)}>
+                                            {i18n.t("score_open_sets")}
+                                        </Button>
+                                        {!setsOffered && (
+                                            <Typography id="score-open-sets-note"
+                                                        variant="caption"
+                                                        color="text.secondary"
+                                                        sx={{lineHeight: 1.3}}>
+                                                {i18n.t("score_open_sets_needs")}
+                                            </Typography>
+                                        )}
+                                    </Stack>
+                                )}
+                                <MatchField
+                                    label={i18n.t("score_match")}
+                                    value={text(drawn.match)}
+                                    send={(value) => sendMatch("match", value)}
+                                    options={candidates.match}
+                                    onOpen={readCandidates}
+                                    flex="2 1 120px"
+                                    changed={changed("match")}
+                                />
+                                <MatchField
+                                    label={i18n.t("score_phase")}
+                                    value={text(drawn.phase)}
+                                    send={(value) => sendMatch("phase", value)}
+                                    options={candidates.phase}
+                                    onOpen={readCandidates}
+                                    flex="1 1 90px"
+                                    changed={changed("phase")}
+                                />
+                                <MatchField
+                                    label={i18n.t("score_pool")}
+                                    value={text(drawn.pool)}
+                                    send={(value) => sendMatch("pool", value)}
+                                    options={candidates.pool}
+                                    onOpen={readCandidates}
+                                    flex="1 1 90px"
+                                    changed={changed("pool")}
+                                />
+                            </Stack>
+                            {/* The Qt board's timer row: shown while the board
+                                follows, with or without a tournament. */}
+                            {followPoll && (
+                                <FollowRow poll={followPoll}
+                                           seconds={followSeconds}
+                                           onCancel={stopFollow}/>
+                            )}
+                        </Stack>
+                    </Card>
+
+                    {board === 3 ? crewCards : (
+                        <Box role="tabpanel" id="score-tabpanel"
+                             aria-labelledby={preparing ? "score-tab-prepare"
+                                 : "score-tab-live"}>
+                            {matchCard}
+                        </Box>
+                    )}
+                    </React.Fragment>
                 )}
 
                 <DisplaySettings
@@ -1733,11 +1882,22 @@ function ScoreContent() {
             <PostMissingDialog missing={missing} onClose={() => setMissing(null)}/>
             <ConfirmDialog
                 open={confirmingReset}
-                title={i18n.t("score_reset_all")}
-                message={i18n.t("score_reset_all_confirm")}
-                confirm={i18n.t("score_reset_all")}
+                title={i18n.t(preparing ? "score_reset_next"
+                    : "score_reset_all")}
+                message={i18n.t(preparing ? "score_reset_next_confirm"
+                    : "score_reset_all_confirm")}
+                confirm={i18n.t(preparing ? "score_reset_next"
+                    : "score_reset_all")}
                 onConfirm={resetAll}
                 onClose={() => setConfirmingReset(false)}
+            />
+            <ConfirmDialog
+                open={confirmingStart}
+                title={i18n.t("score_start_confirm_title")}
+                message={startAsks.join(" ")}
+                confirm={i18n.t("score_start")}
+                onConfirm={startMatch}
+                onClose={() => setConfirmingStart(false)}
             />
         </Box>
     );

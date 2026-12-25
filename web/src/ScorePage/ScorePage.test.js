@@ -285,10 +285,13 @@ beforeEach(() => {
     refuse = {};
     holds = {};
     server = {
-        format: {format: "singles", board: 1},
+        format: {format: "singles", board: 1, nextBoard: 11},
         pending: {
             1: {held: true, dirty: false, board: board()},
             2: {held: true, dirty: false, board: board()},
+            // Their next matches.
+            11: {held: false, dirty: false, board: board()},
+            12: {held: false, dirty: false, board: board()},
         },
         // GET /scoreboards/{n}: the published board.
         published: {1: board(), 2: board()},
@@ -301,7 +304,7 @@ beforeEach(() => {
         phases: listOf(PHASES),
         sets: listOf([], {status: "idle", url: ""}),
         stations: listOf([], {status: "idle", url: ""}),
-        follow: {1: noFollow(), 2: noFollow()},
+        follow: {1: noFollow(), 2: noFollow(), 11: noFollow(), 12: noFollow()},
     };
     if (typeof AbortSignal.timeout !== "function") {
         AbortSignal.timeout = () => undefined;
@@ -332,17 +335,17 @@ beforeEach(() => {
                 }
                 return answer(200, {ok: true, data: server.format});
             }
-            const pending = path.match(/^\/api\/v1\/scoreboards\/(\d)\/pending$/);
+            const pending = path.match(/^\/api\/v1\/scoreboards\/(\d+)\/pending$/);
             if (pending) {
                 const live = server.pending[pending[1]];
                 return answer(200, {ok: true, data: {
                     ...live, board: {...live.board, swapped: server.swapped}}});
             }
-            const post = path.match(/^\/api\/v1\/scoreboards\/(\d)\/post$/);
+            const post = path.match(/^\/api\/v1\/scoreboards\/(\d+)\/post$/);
             if (post) {
                 return answer(200, {ok: true, data: server.post[post[1]]});
             }
-            const follow = path.match(/^\/api\/v1\/scoreboards\/(\d)\/follow$/);
+            const follow = path.match(/^\/api\/v1\/scoreboards\/(\d+)\/follow$/);
             if (follow) {
                 return answer(200, {ok: true, data: server.follow[follow[1]]});
             }
@@ -350,7 +353,7 @@ beforeEach(() => {
             if (list) {
                 return answer(200, {ok: true, data: server[list[1]]});
             }
-            const published = path.match(/^\/api\/v1\/scoreboards\/(\d)$/);
+            const published = path.match(/^\/api\/v1\/scoreboards\/(\d+)$/);
             if (published) {
                 return answer(200, {ok: true, data: {
                     ...server.published[published[1]], swapped: server.swapped}});
@@ -412,7 +415,7 @@ test("the format's board is shown, and another format's after its notice", async
                               {name: i18n.t("score_players_per_team")})).toBeNull();
     expect(document.title).toBe(`Autona ${i18n.t("score_title")}`);
 
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     server.pending[2] = {held: true, dirty: false, board: board({
         players: [[slot({name: "A1"}), slot({name: "A2"})], [slot(), slot()]],
         names: ["Alpha", ""]})};
@@ -427,7 +430,7 @@ test("the format's board is shown, and another format's after its notice", async
         .toHaveValue("Alpha");
     expect(card(1, 2)).toBeInTheDocument();
 
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
     // The crew board has nothing held back: drawn from the state.
     expect(reads(`${BOARD}/3/pending`)).toBe(0);
@@ -537,7 +540,7 @@ test("a read of the board shown before a format switch is not drawn", async () =
     await renderPage();
     const old = holdNext(`${BOARD}/1/pending`);
     await notify("scoreboard_pending", {board: 1, dirty: false});
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     const next = holdNext(`${BOARD}/2/pending`);
     await notify("battle_format");
 
@@ -709,7 +712,7 @@ test("without canHold there is no switch", async () => {
 });
 
 test("the crew board has no switch", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await renderPage();
     expect(screen.queryByText(i18n.t("score_apply_immediately"))).toBeNull();
 });
@@ -767,7 +770,7 @@ test("反映 is offered only with something to apply, the field being typed goin
 });
 
 test("discard restores the held board's inputs without applying or resetting", async () => {
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     server.pending[2] = {held: true, dirty: true, board: board({scores: [1, 2]})};
     await renderPage();
     expect(button("score_discard")).toBeEnabled();
@@ -878,7 +881,7 @@ test("a reconnect reads the other board again", async () => {
 });
 
 test("the crew board reads boards 1 and 2, and tells only the held ones", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     server.pending[1] = {held: true, dirty: true, board: board()};
     server.pending[2] = {held: false, dirty: true, board: board()};
     await renderPage();
@@ -947,7 +950,7 @@ test("a held board read before keeps its values when a later read fails", async 
 });
 
 test("on the crew board, boards 1 and 2's edits waiting are told and applied", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await renderPage();
     await notify("scoreboard_pending", {board: 1, dirty: true});
     await notify("scoreboard_pending", {board: 2, dirty: true});
@@ -1448,7 +1451,7 @@ const after = (a, b) => Boolean(
 
 test("one card has BEST OF, the teams, the scores and their buttons; 反映 is in the bar",
      async () => {
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     server.pending[2].board = board({players: [[slot(), slot(), slot()],
                                                [slot(), slot(), slot()]]});
     await renderPage();
@@ -1514,7 +1517,7 @@ test("there is no bar without 反映: a headless board, the crew board", async (
     await renderPage();
     expect(screen.queryByTestId("score-bottom")).toBeNull();
 
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
     expect(screen.queryByTestId("score-bottom")).toBeNull();
     // Nor the tabs: the crew board has no scores of its own to take away.
@@ -1541,18 +1544,22 @@ test("the preparation tab has the match tab's fields, the note where the scores 
     expect(note()).toBeInTheDocument();
     expect(within(note()).getByRole("heading")).toHaveTextContent(
         i18n.t("score_prepare_title"));
-    expect(note()).toHaveTextContent(i18n.t("score_prepare_held"));
+    expect(note()).toHaveTextContent(i18n.t("score_prepare_note"));
     // The rest is there.
     expect(tagField(1)).toBeInTheDocument();
     expect(tagField(2)).toBeInTheDocument();
     expect(screen.getByRole("group", {name: i18n.t("score_best_of")}))
         .toBeInTheDocument();
-    ["score_swap", "score_score_reset", "score_apply", "score_discard"].forEach(
+    ["score_swap", "score_score_reset", "score_start"].forEach(
         (key) => expect(button(key)).toBeInTheDocument());
+    // 反映 is the running match's: no bar here.
+    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    expect(screen.queryByRole("button", {name: i18n.t("score_apply")})).toBeNull();
 
     openTab("score_tab_live");
     expect(scores()).toBeInTheDocument();
     expect(note()).toBeNull();
+    expect(screen.getByTestId("score-bottom")).toBeInTheDocument();
 });
 
 test("the tab shown last is shown again", async () => {
@@ -1564,67 +1571,267 @@ test("the tab shown last is shown again", async () => {
     expect(window.sessionStorage.getItem(TAB_KEY)).toBe("live");
 });
 
-test("a score left from the match before is said on the preparation tab", async () => {
-    server.pending[1].board = board({scores: [2, 1]});
+// The next match prepared: 11 is board 1's.
+function prepare(rest = {}, values = {}) {
+    server.pending[11].board = {...board({
+        players: [[slot({name: "Next1"})], [slot({name: "Next2"})]], ...values}),
+        ...rest};
     window.sessionStorage.setItem(TAB_KEY, "prepare");
-    await renderPage();
-    expect(screen.getByTestId("score-prepare-note")).toHaveTextContent(
-        i18n.t("score_prepare_left", {score1: 2, score2: 1}));
+}
 
-    server.pending[1].board = board();
-    await notify("scoreboard_pending", {board: 1, dirty: true});
-    expect(screen.getByTestId("score-prepare-note"))
-        .toHaveTextContent(i18n.t("score_prepare_held"));
+function selectedTab() {
+    return screen.getAllByRole("tab").find(
+        (tab) => tab.getAttribute("aria-selected") === "true").textContent;
+}
+
+test("each tab has its own match: an edit goes to the one shown", async () => {
+    server.pending[1].board = board({
+        players: [[slot({name: "Now1"})], [slot({name: "Now2"})]]});
+    prepare();
+    await renderPage();
+    expect(tagField(1)).toHaveValue("Next1");
+    await type(tagField(1), "Next3");
+    fireEvent.click(button("score_swap"));
+    await settle();
+    expect(writes("PATCH", `${BOARD}/11/teams/1/players/1/fields`))
+        .toEqual([{gamerTag: "Next3"}]);
+    expect(writes("POST", `${BOARD}/11:swap-teams`)).toEqual([{}]);
+
+    openTab("score_tab_live");
+    expect(tagField(1)).toHaveValue("Now1");
+    fireEvent.click(button("score_up", {team: 1}));
+    await settle();
+    await settle();
+    expect(writes("POST", `${BOARD}/1/teams/1/score:adjust`)).toEqual([{delta: 1}]);
+    fireEvent.click(button("score_swap"));
+    await settle();
+    expect(writes("POST", `${BOARD}/1:swap-teams`)).toEqual([{}]);
+    // Nothing else: neither board was told the other's.
+    expect(requests().filter(({method}) => method !== "GET")).toHaveLength(4);
 });
 
-test("反映して試合中へ sends the field being typed, applies and shows the match", async () => {
+test("what is being typed for the next match is not the running one's", async () => {
+    prepare();
+    await renderPage();
+    const field = tagField(1);
+    fireEvent.focus(field);
+    fireEvent.change(field, {target: {value: "Half"}});
+    openTab("score_tab_live");
+    await settle(STATE_FIELD_DEBOUNCE_MS);
+    await settle();
+    expect(tagField(1)).toHaveValue("");
+    expect(requests().filter(({method}) => method !== "GET")
+        .map(({path}) => path)).toEqual([`${BOARD}/11/teams/1/players/1/fields`]);
+});
+
+test("the next match is read again on its own notice, the running one on its", async () => {
+    prepare();
+    await renderPage();
+    const [running, next] = [reads(`${BOARD}/1/pending`), reads(`${BOARD}/11/pending`)];
+    server.pending[11].board = board({
+        players: [[slot({name: "Loaded"})], [slot()]]});
+    await notify("scoreboard_pending", {board: 11, dirty: false});
+    expect(tagField(1)).toHaveValue("Loaded");
+    expect(reads(`${BOARD}/1/pending`)).toBe(running);
+    expect(reads(`${BOARD}/11/pending`)).toBe(next + 1);
+    // Not said as another board's edits waiting for 反映.
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await notify("scoreboard_pending", {board: 1, dirty: true});
+    expect(reads(`${BOARD}/11/pending`)).toBe(next + 1);
+    expect(tagField(1)).toHaveValue("Loaded");
+});
+
+test("a next match that cannot be read is said on its tab only", async () => {
+    refuse[`${BOARD}/11/pending`] = {status: 403};
     window.sessionStorage.setItem(TAB_KEY, "prepare");
+    await renderPage();
+    expect(screen.getByRole("tabpanel"))
+        .toHaveTextContent(i18n.t("stream_token_required"));
+    expect(screen.queryByRole("button", {name: i18n.t("score_start")})).toBeNull();
+    openTab("score_tab_live");
+    expect(tagField(1)).toBeInTheDocument();
+
+    refuse[`${BOARD}/11/pending`] = {status: 404};
+    await notify("scoreboard_pending", {board: 11, dirty: false});
+    openTab("score_tab_prepare");
+    delete refuse[`${BOARD}/11/pending`];
+    fireEvent.click(button("score_reload"));
+    await settle();
+    await settle();
+    expect(tagField(1)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a set is fetched into the tab's match", async () => {
+    server.sets = listOf(SET_ROWS, FETCHED);
+    prepare();
+    await selectionPage({sets: fetchState("done", {revision: 2})});
+    const dialog = await openSets();
+    fireEvent.doubleClick(rowWith(dialog, "Team A (A1, A2)"));
+    await settle(1000);
+    expect(writes("POST", `${BOARD}/11:load-set`)).toEqual([{setId: 1006}]);
+    expect(writes("POST", `${BOARD}/1:load-set`)).toEqual([]);
+});
+
+test("the next match's menu resets it, and has no post", async () => {
+    prepare();
+    await renderPage();
+    fireEvent.click(button("score_more"));
+    expect(screen.queryByRole("menuitem", {name: i18n.t("score_post")})).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", {name: i18n.t("score_reset_next")}));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(i18n.t("score_reset_next_confirm"));
+    fireEvent.click(within(dialog).getByRole("button",
+                                             {name: i18n.t("score_reset_next")}));
+    await settle();
+    expect(writes("POST", `${BOARD}/11:reset-all`)).toEqual([{confirm: true}]);
+});
+
+test("the score a set was loaded with is said on the preparation tab", async () => {
+    prepare({}, {scores: [2, 1]});
+    await renderPage();
+    expect(screen.getByTestId("score-prepare-note")).toHaveTextContent(
+        i18n.t("score_prepare_begun", {score1: 2, score2: 1}));
+
+    server.pending[11].board = board();
+    await notify("scoreboard_pending", {board: 11, dirty: false});
+    expect(screen.getByTestId("score-prepare-note"))
+        .toHaveTextContent(i18n.t("score_prepare_note"));
+});
+
+test("starting the next match sends the field being typed first and shows it", async () => {
+    prepare();
     await renderPage();
     const field = tagField(1);
     fireEvent.focus(field);
     field.focus();
     fireEvent.change(field, {target: {value: "Next"}});
     fireEvent.click(button("score_start"));
+    server.pending[1].board = board({
+        players: [[slot({name: "Next"})], [slot({name: "Next2"})]]});
+    await settle();
     await settle();
     await settle();
 
     expect(requests().filter(({method}) => method !== "GET")
         .map(({path}) => path)).toEqual([
-        `${BOARD}/1/teams/1/players/1/fields`, `${BOARD}/1:apply`]);
-    expect(screen.getByRole("region", {name: i18n.t("score_scores")}))
-        .toBeInTheDocument();
+        `${BOARD}/11/teams/1/players/1/fields`, `${BOARD}/1:start-next`]);
+    expect(selectedTab()).toBe(i18n.t("score_tab_live"));
+    expect(tagField(1)).toHaveValue("Next");
 });
 
-test("反映して試合中へ applies though no edit is told yet, and stays when refused",
-     async () => {
-    window.sessionStorage.setItem(TAB_KEY, "prepare");
+test("a start refused says why and stays", async () => {
+    prepare();
     await renderPage();
-    const selected = (key) => screen.getByRole("tab", {name: i18n.t(key)})
-        .getAttribute("aria-selected");
-
-    // An edit's notice can come after the press: `dirty` is not asked.
-    refuse[`${BOARD}/1:apply`] = {status: 503, code: "X"};
-    fireEvent.click(button("score_start"));
-    await settle();
-    await settle();
-    expect(writes("POST", `${BOARD}/1:apply`)).toEqual([{}]);
-    expect(selected("score_tab_prepare")).toBe("true");
-
-    delete refuse[`${BOARD}/1:apply`];
-    fireEvent.click(button("score_start"));
-    await settle();
-    await settle();
-    expect(writes("POST", `${BOARD}/1:apply`)).toEqual([{}, {}]);
-    expect(selected("score_tab_live")).toBe("true");
+    for (const [code, key] of [["NOT_READY", "score_start_loading"],
+                               ["CONFLICT", "score_start_nothing"]]) {
+        refuse[`${BOARD}/1:start-next`] = {status: 409, code};
+        fireEvent.click(button("score_start"));
+        await settle();
+        await settle();
+        expect(screen.getByText(i18n.t(key))).toBeInTheDocument();
+        expect(selectedTab()).toBe(i18n.t("score_tab_prepare"));
+    }
 });
 
-test("without 反映 the preparation tab says that inputs go out at once", async () => {
+test("a window opened while the match starts does not end up on the new one",
+     async () => {
+    prepare();
+    await selectionPage({sets: fetchState("done", {revision: 2})});
+    for (const open of [openSets, async () => {
+        fireEvent.click(button("score_more"));
+        fireEvent.click(screen.getByRole("menuitem",
+                                         {name: i18n.t("score_reset_next")}));
+    }]) {
+        openTab("score_tab_prepare");
+        const started = holdNext(`${BOARD}/1:start-next`);
+        fireEvent.click(button("score_start"));
+        await settle();
+        await open();
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        await started.answer({});
+        await settle(1000);
+        expect(selectedTab()).toBe(i18n.t("score_tab_live"));
+        expect(screen.queryByRole("dialog")).toBeNull();
+    }
+});
+
+test("the desktop's request for the set selection is for the tab's match", async () => {
+    server.sets = listOf(SET_ROWS, FETCHED);
+    prepare();
+    await selectionPage({sets: fetchState("done", {revision: 2})});
+    await askForSets(1);
+    fireEvent.doubleClick(rowWith(screen.getByRole("dialog"), "Team A (A1, A2)"));
+    await settle(1000);
+    expect(writes("POST", `${BOARD}/11:load-set`)).toEqual([{setId: 1006}]);
+    expect(writes("POST", `${BOARD}/1:load-set`)).toEqual([]);
+});
+
+test("starting over a match under way, or edits not applied, asks first", async () => {
+    server.pending[1] = {held: true, dirty: true,
+                         board: board({bestOf: 5, scores: [2, 1]})};
+    prepare();
+    await renderPage();
+    fireEvent.click(button("score_start"));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+        i18n.t("score_start_under_way", {score1: 2, score2: 1}));
+    expect(dialog).toHaveTextContent(i18n.t("score_start_dirty"));
+    expect(writes("POST", `${BOARD}/1:start-next`)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", {name: i18n.t("score_start")}));
+    await settle();
+    expect(writes("POST", `${BOARD}/1:start-next`)).toEqual([{}]);
+});
+
+test("a match that is over, or has no set length, is replaced without asking", async () => {
+    prepare();
+    await renderPage();
+    for (const values of [{bestOf: 5, scores: [3, 1]}, {bestOf: 0, scores: [2, 1]},
+                          {bestOf: 5, scores: [0, 0]}]) {
+        server.pending[1].board = board(values);
+        await notify("scoreboard_pending", {board: 1, dirty: false});
+        openTab("score_tab_prepare");
+        global.fetch.mockClear();
+        fireEvent.click(button("score_start"));
+        await settle();
+        await settle();
+        expect(writes("POST", `${BOARD}/1:start-next`)).toEqual([{}]);
+    }
+});
+
+test("without 反映 the next match is prepared and started just the same", async () => {
     server.pending[1] = {held: false, dirty: false, board: board()};
-    window.sessionStorage.setItem(TAB_KEY, "prepare");
+    prepare();
     await renderPage();
     expect(screen.getByTestId("score-prepare-note"))
-        .toHaveTextContent(i18n.t("score_prepare_direct"));
-    expect(screen.queryByRole("button", {name: i18n.t("score_start")})).toBeNull();
+        .toHaveTextContent(i18n.t("score_prepare_note"));
+    expect(tagField(1)).toHaveValue("Next1");
+    fireEvent.click(button("score_start"));
+    await settle();
+    expect(writes("POST", `${BOARD}/1:start-next`)).toEqual([{}]);
+});
+
+test("the next match's BEST OF from the match before is said until it is chosen",
+     async () => {
+    server.follow[11] = {...noFollow(), bestOfKept: 5};
+    prepare({}, {bestOf: 5});
+    await renderPage();
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_kept"));
+    fireEvent.click(bestOfButton(5));
+    await settle();
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 3}));
+    // Chosen still after a look at the running match.
+    openTab("score_tab_live");
+    openTab("score_tab_prepare");
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 3}));
+
+    // Started: the match after it asks again.
+    fireEvent.click(button("score_start"));
+    await settle();
+    await settle();
+    openTab("score_tab_prepare");
+    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_kept"));
 });
 
 // ── what waits for 反映 ───────────────────────────────────────────────────
@@ -1811,7 +2018,7 @@ test("the match bar writes PATCH match, with the board's candidates", async () =
 });
 
 test("the crew board's match bar goes through PATCH set", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await renderPage();
 
     await type(screen.getByRole("combobox", {name: i18n.t("score_phase")}),
@@ -1860,7 +2067,7 @@ test("a match name's list shows every name until something is typed", async () =
 });
 
 test("the team name, LOSERS and the sponsor toggle", async () => {
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     await renderPage();
 
     await type(screen.getAllByRole("textbox",
@@ -1999,7 +2206,7 @@ test("すべての入力値をリセット asks first", async () => {
 // ── the crew board ───────────────────────────────────────────────────────
 
 test("the crew board: members, stocks, who plays, the count and the reset", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await renderPage();
 
     const crew1 = screen.getAllByRole("region",
@@ -2032,7 +2239,7 @@ test("the crew board: members, stocks, who plays, the count and the reset", asyn
 });
 
 test("a crew's post is text only", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await renderPage();
     await settle(POST_READ_DEBOUNCE_MS);
     await settle();
@@ -2309,12 +2516,12 @@ test("in a browser there is no ブラウザ版を開く", async () => {
 
 test("ブラウザ版を開く opens the team version on the team board, none on the crew's",
      async () => {
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     await renderPage(true);
     fireEvent.click(menuItem("score_open_browser"));
     expect(window.open).toHaveBeenCalledWith("/team", "_blank", "noopener");
 
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
     menuItem("score_post");
     expect(screen.queryByRole("menuitem", {name: i18n.t("score_open_browser")}))
@@ -2724,13 +2931,13 @@ test("every header's sort button is named by its column", async () => {
 test("another board shown closes the dialogs (each board has its own)", async () => {
     await selectionPage();
     await openSets();
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     await notify("battle_format");
     await settle(1000);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await openStations();
-    server.format = {format: "singles", board: 1};
+    server.format = {format: "singles", board: 1, nextBoard: 11};
     await notify("battle_format");
     await settle(1000);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -2788,7 +2995,7 @@ test("the set dialog's search is each board's, its order every board's",
     await closeDialog(dialog);
 
     // Board 2's window: nothing typed; the order the same.
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     await notify("battle_format");
     dialog = await openSets();
     expect(search()).toHaveValue("");
@@ -2797,7 +3004,7 @@ test("the set dialog's search is each board's, its order every board's",
     await closeDialog(dialog);
 
     // Board 1's again: as it was left.
-    server.format = {format: "singles", board: 1};
+    server.format = {format: "singles", board: 1, nextBoard: 11};
     await notify("battle_format");
     dialog = await openSets();
     expect(search()).toHaveValue("alice");
@@ -2936,7 +3143,7 @@ test("the station dialog keeps each board's search and order; Enter in the searc
     await closeDialog(dialog);
 
     // Board 2's window is another: nothing typed, the order as read.
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     await notify("battle_format");
     dialog = await openStations();
     selectionState({stations: fetchState("done", {revision: 3})});
@@ -2949,7 +3156,7 @@ test("the station dialog keeps each board's search and order; Enter in the searc
     await closeDialog(dialog);
 
     // Board 1's again: as it was left.
-    server.format = {format: "singles", board: 1};
+    server.format = {format: "singles", board: 1, nextBoard: 11};
     await notify("battle_format");
     dialog = await openStations();
     selectionState({stations: fetchState("done", {revision: 4})});
@@ -3103,7 +3310,7 @@ test("the timer row: what the board follows, its seconds counted down, read agai
 });
 
 test("no timer row on the crew board", async () => {
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await renderPage();
     expect(reads(`${BOARD}/3/follow`)).toBe(0);
     expect(screen.queryByTestId("score-follow")).toBeNull();
@@ -3126,7 +3333,7 @@ test("大会から試合を取得: on boards 1/2 with a tournament, in a browser
     expect(screen.queryByText(i18n.t("score_open_sets_needs"))).toBeNull();
 
     // The team board's: loads to board 2.
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     await notify("battle_format");
     server.sets = listOf(SET_ROWS, FETCHED);
     const dialog = await openSets();
@@ -3134,7 +3341,7 @@ test("大会から試合を取得: on boards 1/2 with a tournament, in a browser
     await settle(1000);
     expect(loads(2)).toEqual([{setId: 1001}]);
 
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
     expect(screen.queryByRole("button", {name: i18n.t("score_open_sets")}))
         .toBeNull();
@@ -3227,7 +3434,7 @@ test("the desktop's request made before the page is drawn opens once it is",
     // Still loading: nothing yet.
     expect(setsDialog()).toBeNull();
 
-    await firstRead.answer({format: "singles", board: 1});
+    await firstRead.answer({format: "singles", board: 1, nextBoard: 11});
     await settle();
     await settle();
 
@@ -3265,7 +3472,7 @@ test("the desktop's request names the board of the format read after it",
 
     // Board 2 asked while board 1 is shown (the shell checked the format
     // before a switch the page has not heard of yet): read again, board 2.
-    server.format = {format: "team", board: 2};
+    server.format = {format: "team", board: 2, nextBoard: 12};
     server.sets = listOf(SET_ROWS, FETCHED);
     await askForSets(2);
     const dialog = setsDialog();
@@ -3310,7 +3517,7 @@ test("the desktop's request without a tournament (or on the crew board) opens no
     expect(button("score_open_sets")).toBeInTheDocument();
     expect(setsDialog()).toBeNull();
 
-    server.format = {format: "crew", board: 3};
+    server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
     formatReads = reads("/api/v1/battle-format");
     await askForSets(3);

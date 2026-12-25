@@ -9,7 +9,7 @@ from .. import AutonaWebOperations as WebOps
 from .Base import (
     ApiError, CONFLICT, INVALID_ARGUMENT, NOT_FOUND, NOT_READY, _is_index,
     _json_body, _require_confirm, _truthy, _validate_team, api_handler,
-    api_v1, current_revision, ok, require_board_12, write_op)
+    api_v1, current_revision, ok, require_player_board, write_op)
 
 
 @api_v1.route("/players")
@@ -83,7 +83,7 @@ def _validate_mains(mains):
     "/scoreboards/<int:n>/teams/<int:t>/players/<int:p>", methods=["PATCH"])
 @write_op("player.update", log_keys_only=True)
 def player_update(n, t, p):
-    require_board_12(n)
+    require_player_board(n)
     _validate_team(t)
     if p < 1:
         raise ApiError(INVALID_ARGUMENT, "player must be 1 or greater", 400)
@@ -130,8 +130,8 @@ _PLAYER_SEED_FIELD = "seed"
 
 
 def _player_slot(n, t, p):
-    """A board 1/2 player slot's address, checked (400)."""
-    require_board_12(n)
+    """A player slot's address (board 1/2, or 11/12), checked (400)."""
+    require_player_board(n)
     _validate_team(t)
     if p < 1:
         raise ApiError(INVALID_ARGUMENT, "player must be 1 or greater", 400)
@@ -338,7 +338,7 @@ def player_load(n, t, p):
 def player_clear(n, t, p):
     # {"confirm": true}: empty the slot of state team `t`, as the card's clear
     # button does (ADR-005 S4u). 404 when the team has no such slot.
-    require_board_12(n)
+    require_player_board(n)
     _validate_team(t)
     if p < 1:
         raise ApiError(INVALID_ARGUMENT, "player must be 1 or greater", 400)
@@ -355,7 +355,7 @@ def player_swap(n, t):
     # {"first", "second"}: exchange two slots of state team `t`, as a card's
     # move up / down does (ADR-005 S4u). Two different slots, both of which
     # the team has (404 otherwise: nothing moves).
-    require_board_12(n)
+    require_player_board(n)
     _validate_team(t)
     body = _json_body()
     slots = [body.get("first"), body.get("second")]

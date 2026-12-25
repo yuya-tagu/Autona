@@ -1105,14 +1105,16 @@ def test_bootstrap_gui_builds_the_adapters_and_resets_the_score_root(
     assert result["score_before"] is True
     # The restored subtree is gone, the stale board with it, and the three
     # boards are made in its place (ADR-005 S4ac-1): published as written,
-    # boards 1 / 2 behind their 反映 button, nothing pending.
+    # boards 1 / 2 behind their 反映 button, nothing pending. With them the
+    # boards their next match is prepared on, 11 / 12, never published.
     score = result["score_after"]
-    assert set(score) == {"1", "2", "3"}
+    assert set(score) == {"1", "2", "3", "11", "12"}
     assert "yesterday" not in json.dumps(score)
     assert score["1"]["team"]["1"]["color"] and score["2"]["team"]["1"]["color"]
     assert set(score["3"]["team"]["1"]["player"]) == {
         str(member) for member in range(1, 10)}
-    assert result["published"] == score
+    assert result["published"] == {
+        board: score[board] for board in ("1", "2", "3")}
     assert [p for p in result["held"] if p.startswith("score.")] == [
         "score.1", "score.2"]
     assert result["pending"] == [False, False, False]

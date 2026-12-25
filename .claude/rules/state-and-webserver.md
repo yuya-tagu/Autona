@@ -76,7 +76,7 @@ paths:
 
 - 新しいボードの中身は 1 つの操作 `AutonaActions.SeedFreshBoard(board)`（どのスレッドでも）。入口は `AutonaActions.EnsureBoard(board, panel)`
   （両シェル。1 回だけ作り、2 回目は何もせず False。`BoardEnsured` / `ResetBoards` / 例外時の `ForgetBoard` は docstring）
-- **両シェルとも起動時に 3 つとも作る**: `AutonaActions.MakeBoards(panel)`（起動 1 回だけ）。デスクトップは `bootstrap_gui()` が Window より前に
+- **両シェルとも起動時に 3 つ + 準備用の 11 / 12 を作る**: `AutonaActions.MakeBoards(panel)`（起動 1 回だけ。11 / 12 は `StateManager.KeepUnpublished` で、どの出力にも出さない。`score.*` を列挙するコードは 11 / 12 を除く）。デスクトップは `bootstrap_gui()` が Window より前に
   `panel=True`、ヘッドレスは `src/headless._SeedBoards()` が `panel` なし（held にしない）
 - `panel=True` だけがすること: `PublishDisplayOptions()`・`SetFollowService.TurnOffPolling()`（起動のたびに `general.disable_autoupdate` を true）・
   最後に `HoldBoard`（シードより先に登録するとシードが公開されない。`general.apply_immediately` が true なら登録しない）

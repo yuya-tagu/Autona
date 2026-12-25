@@ -264,6 +264,7 @@ ROUTE_ACCESS = {
     "api_v1.reset_match": WRITE,
     "api_v1.load_set": WRITE,
     "api_v1.pull_stream": WRITE,
+    "api_v1.start_next": WRITE,
     "api_v1.follow": WRITE,
     "api_v1.stop_follow": WRITE,
     "api_v1.tournament_phases_refresh": WRITE,
