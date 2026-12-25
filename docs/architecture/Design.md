@@ -415,7 +415,7 @@ BOARD / 実況 / TOP 8 のページのプルダウン・Designer の「開く」
 
 #### 4.3.4 共有リソース
 
-`layout/include/`（`globals.js`・`assetUtils.js`・`socket.io.min.js`・`gsap`・`jquery`・`lodash`・`kuroshiro` / `kuromoji`・`color-thief`・フォント・`line_seed_jp.css`（`assets/font/` の LINE Seed JP Bold を読む。太さ 700 まで）・`thumbnail_assets.js`・`result.js` / `result.css` / `result_team.css`）と `layout/main.css`（CSS 変数: `--font`・`--text-color`・`--bg-color`・`--p1-score-bg-color`・`--p2-score-bg-color`・`--theme-color`・`--accent-color` など。値は `layout/main.css` が正本で、`--theme-color` の既定は `StateSchema.DEFAULT_THEME_COLOR` と同値）。テンプレートは `:root` で上書きしてよい。`include/` のライブラリを上げるときは全テンプレートで動作確認する。
+`layout/include/`（`globals.js`・`assetUtils.js`・`socket.io.min.js`・`gsap`・`jquery`・`lodash`・`kuroshiro` / `kuromoji`・`color-thief`・フォント・`line_seed_jp.css`（`assets/font/` の LINE Seed JP の Bold と ExtraBold を読む）・`thumbnail_assets.js`・`result.js` / `result.css` / `result_team.css`）と `layout/main.css`（CSS 変数: `--font`・`--text-color`・`--bg-color`・`--p1-score-bg-color`・`--p2-score-bg-color`・`--theme-color`・`--accent-color` など。値は `layout/main.css` が正本で、`--theme-color` の既定は `StateSchema.DEFAULT_THEME_COLOR` と同値）。テンプレートは `:root` で上書きしてよい。`include/` のライブラリを上げるときは全テンプレートで動作確認する。
 
 ### 4.4 画像生成テンプレート
 
