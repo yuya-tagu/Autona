@@ -184,7 +184,7 @@
 |---------|------|------|------|
 | GET | `/scoreboards/{n}` | | ボードの状態（`swapped` を含む） |
 | GET | `/scoreboards/{n}/pending` | PLAYERDB | 反映前のライブ値（`board`）・今 held か（`held`）・held にできるボードか（`canHold`。デスクトップのボード 1 / 2 は設定に関係なく true、ボード 3 とヘッドレスは false）・未反映があるか（`dirty`） |
-| GET | `/scoreboards/{n}/follow` | | 追従している配信台 / 配信と取り直しの時計 |
+| GET | `/scoreboards/{n}/follow` | | 追従している配信台 / 配信と取り直しの時計。`bestOfKept` は、読み込んだ試合に best of が無くボードに残した前の値（無ければ `null`） |
 | GET | `/scoreboards/{n}/post` | PLAYERDB | ボードの X 投稿文と足りないもの |
 | GET | `/battle-format` | | 対戦形式（`singles` / `team` / `crew`）と表示するボード |
 | PUT | `/battle-format` | | 対戦形式を切り替える |

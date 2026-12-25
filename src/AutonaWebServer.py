@@ -868,8 +868,9 @@ class WebServer:
                 logger.error(traceback.format_exc())
 
     # ── What a board follows' notice (ADR-005 S4v) ───────────────────
-    # `scoreboard_follow` {board}: the station or the poll of a board changed
-    # (SetFollowService.changes); GET /api/v1/scoreboards/{n}/follow reads them.
+    # `scoreboard_follow` {board}: the station, the poll or the kept set length
+    # of a board changed (SetFollowService.changes); GET
+    # /api/v1/scoreboards/{n}/follow reads them.
     # As the notice above: no value, so nothing to keep in step and nothing to
     # reorder, sent by the one flusher after the batch's deltas. To everyone: the
     # route is READ. Not debounced: an operator's action or a load starts it,

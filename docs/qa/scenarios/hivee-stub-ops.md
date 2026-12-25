@@ -51,12 +51,12 @@ Hivee 公開 API v1 のスタブ（`web/e2e/hivee_stub.py`）に架空のイベ�
 | 4 | 配信オペ | API キー欄を空のまま「再取得」する | 同じく読み込まれる。失敗の表示は出ない |
 | 5 | 配信オペ | 選手リストのページ（PlayerBrowserPage）の「出場選手」タブを開く | 14 行で、名前が前提の 14 名と同じ集合。シードは全員空（「-」）。キャラは登録キャラ |
 | 6 | 配信オペ | スコアボードのページ（ScorePage）の 1P の名前欄に「As」と入力する | 候補に Aster が出る。候補は選ばず、入力を消す |
-| 7 | 配信オペ | 「大会の試合を選ぶ」を開く | フェーズの選択肢が「すべてのフェーズ」「レート戦」「決勝トーナメント」の 3 つ |
+| 7 | 配信オペ | 「大会から試合を取得」を開く | フェーズの選択肢が「すべてのフェーズ」「レート戦」「決勝トーナメント」の 3 つ |
 | 8 | 配信オペ | 「配信・台から追う」を開く | 台の一覧が、station の行「BST」と、stream の行「Autona スタブ杯 #1」の 2 行。ダイアログを閉じる |
-| 9 | 配信オペ | 「大会の試合を選ぶ」でフェーズを選ぶ | 自動で取得が走り（その間ボタンは無効）、0 件。失敗の表示は出ない |
+| 9 | 配信オペ | 「大会から試合を取得」でフェーズを選ぶ | 自動で取得が走り（その間ボタンは無効）、0 件。失敗の表示は出ない |
 | 10 | スタブ | `phase during` を書き、事前設定のページで大会を「再取得」する | `HIVEE_STUB_PHASE {"phase": "during"}` が返る。読み込み済みに戻り、参加者数は 14 のまま |
 | 11 | 配信オペ | 選手リストの「出場選手」タブを読む | シードが Aster 1・Birch 2・Cedar 3・Dahlia 4・Elm 5・Fern 6・Gorse 7・Hazel 8、ほかの 6 名は空（「-」） |
-| 12 | 配信オペ | 「大会の試合を選ぶ」で「決勝トーナメント」を選ぶ。次に終了した試合も表示する。最後に「レート戦」で終了した試合も表示する | 決勝トーナメントの未終了は 3 件（Winners Final Aster vs Cedar・Losers Quarter Final Dahlia vs Gorse・Losers Semi Final Birch vs 空き）。終了も表示すると 8 件（両席とも空の Losers Final と Grand Final は出ない。リセットはまだ無い）。レート戦は 19 件で、ラウンドはすべて「マッチメイキング」。何も反映せずに閉じる |
+| 12 | 配信オペ | 「大会から試合を取得」で「決勝トーナメント」を選ぶ。次に終了した試合も表示する。最後に「レート戦」で終了した試合も表示する | 決勝トーナメントの未終了は 3 件（Winners Final Aster vs Cedar・Losers Quarter Final Dahlia vs Gorse・Losers Semi Final Birch vs 空き）。終了も表示すると 8 件（両席とも空の Losers Final と Grand Final は出ない。リセットはまだ無い）。レート戦は 19 件で、ラウンドはすべて「マッチメイキング」。何も反映せずに閉じる |
 | 13 | 配信オペ | 設定のページ（SettingsPage）で「スコアボードのセット自動更新を無効化」をオフにする | オフになる（隔離ヘッドレスの既定はオン = 追従の定期取得をしない。デスクトップは起動のたびにオンに戻す） |
 | 14 | 配信オペ | スコアボードのページで「配信・台から追う」から台「BST」を追従する | ボードの追従表示が BST を追う表示（「自動更新（ステーション [BST]）」）になる。1P Dahlia（Peach）、2P Gorse（Kirby）、ラウンド「Losers Quarter Final」、フェーズ「決勝トーナメント」、スコア 1-0 |
 | 15 | 配信オペ | ボードのスコアを 1P +1 → 入れ替え → 入れ替え（戻す）→ リセットの順に操作する | +1 で 2-0 になり、約 10 秒以内（追従の周期 5 秒＋要求の時間）に 1-0 へ戻る（「スコア自動更新を無効化」がオフなので Hivee のスコアが勝つ）。入れ替えで左右が Gorse 0 - 1 Dahlia になり、その向きのまま保たれる。戻すと Dahlia 1 - 0 Gorse。リセットで 0-0 になり、約 10 秒以内に 1-0 へ戻る。Hivee（スタブ）には何も書き戻さない（`{stub}/_stub/state` の `scores` は空のまま） |
@@ -65,7 +65,7 @@ Hivee 公開 API v1 のスタブ（`web/e2e/hivee_stub.py`）に架空のイベ�
 | 18 | スタブ | `phase during3` を書く | 約 10 秒以内にボードが配信中の新しい試合に追従する: 1P Aster（Mario）、2P Cedar（Link）、ラウンド「Winners Final」、スコア 0-0。追従が止まったままなら失敗 |
 | 19 | 視聴者 | オーバーレイ `{url}/layout/scoreboard_simple/index.html` を別タブで開く | 選手名 Aster / Cedar、ラウンド名 Winners Final、スコア 0-0 がボードと同じ |
 | 20 | 配信オペ | TOP 8 のページ（Top8Page）で大会の結果を読み込む | 8 つのスロットが 1 Aster・2 Dahlia（WSF1）、3 Birch・4 Cedar（WSF2）、5 Hazel・6 Elm（LR1A）、7 Gorse・8 Fern（LR1B）。終わった試合は WSF1・WSF2・LR1A・LR1B・LQF1・LQF2 の 6 つで、スコアは手順 23 の表と同じ。残りは未終了 |
-| 21 | スタブ | `phase after` を書き、5 秒待つ。スコアボードで「大会の試合を選ぶ」→「決勝トーナメント」で終了した試合も表示し、Losers Final を選んで反映する | 一覧は 11 件（リセットを含む）。ボードが 1P Cedar 3 - 1 Birch 2P、ラウンド「Losers Final」、フェーズ「決勝トーナメント」になる |
+| 21 | スタブ | `phase after` を書き、5 秒待つ。スコアボードで「大会から試合を取得」→「決勝トーナメント」で終了した試合も表示し、Losers Final を選んで反映する | 一覧は 11 件（リセットを含む）。ボードが 1P Cedar 3 - 1 Birch 2P、ラウンド「Losers Final」、フェーズ「決勝トーナメント」になる |
 | 22 | 配信オペ | TOP 8 のページで大会の結果をもう一度読み込み、読み込みが終わるまで待つ。前に、スコアボードの追従を外す（または 1 分待って Autona の要求の予算を戻す）。さらに `{stub}/_stub/state` の `requests` で `/api/v1/events/{event}/matches` の数を控え、読み込み後に増えていることで matches を読み直したことを確かめる（Autona は予算 = 1 分 50 回を超えると待たずに手元の古い値で答える。そのとき `out/program_state.json` の `top8_import.revision` は増えても古い値のことがある） | 8 つのスロットは手順 20 と同じ 8 名・同じ並び |
 | 23 | 配信オペ | TOP 8 の試合のスコア表を読む | 11 試合とも終了で、スコアは TOP 8 の枠の並び（Hivee のスロット順ではない）で: WSF1 Aster 2-0 Dahlia / WSF2 Birch 0-2 Cedar / LR1A Hazel 0-2 Elm / LR1B Gorse 2-1 Fern / WF Aster 3-2 Cedar / LQF1 Elm 0-2 Birch / LQF2 Gorse 2-1 Dahlia / LSF Birch 2-1 Gorse / LF Birch 1-3 Cedar / GF Aster 2-3 Cedar / GF Reset Aster 1-3 Cedar（リセットが有効） |
 | 24 | 視聴者 | オーバーレイ `{url}/layout/bracket_top8/index.html` を別タブで開く | 手順 22 の 8 名と手順 23 のスコアが出る |

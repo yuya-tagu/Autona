@@ -82,7 +82,7 @@ ENDPOINTS = (
     E("health", "GET", "/health", "Liveness / version / activeBoard", None, False, False, False),
     E("get_scoreboard", "GET", "/scoreboards/{n}", "Scoreboard n state (incl. swapped)", None, False, False, False),
     E("get_scoreboard_pending", "GET", "/scoreboards/{n}/pending", "Scoreboard n live values, not applied yet: held, dirty, board, canHold (a token from another computer)", None, False, False, False),
-    E("get_scoreboard_follow", "GET", "/scoreboards/{n}/follow", "What scoreboard n follows: station, poll, pollingEnabled, setId", None, False, False, False),
+    E("get_scoreboard_follow", "GET", "/scoreboards/{n}/follow", "What scoreboard n follows: station, poll, pollingEnabled, setId, bestOfKept", None, False, False, False),
     E("get_scoreboard_post", "GET", "/scoreboards/{n}/post", "Scoreboard n's X post: text, and what is missing for it (a token from another computer)", None, False, False, False),
     E("get_battle_format", "GET", "/battle-format", "Battle format (singles | team | crew) and the board it shows", None, False, False, False),
     E("get_games", "GET", "/games", "Game list", None, False, False, False),

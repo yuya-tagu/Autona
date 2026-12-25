@@ -243,9 +243,13 @@ export default function AppShell() {
                         {sidebar}
                     </Drawer>
                 )}
+                {/* Told to the page: the bar over it, and the room the
+                    button over its top left corner takes. */}
                 <Box data-testid="app-content"
                      sx={{flex: 1, minWidth: 0, display: "flex",
-                          flexDirection: "column"}}>
+                          flexDirection: "column",
+                          "--app-top-bar": narrow ? "44px" : "0px",
+                          "--app-corner": !narrow && collapsed ? "36px" : "0px"}}>
                     {narrow && (
                         <Box sx={(t) => ({
                             position: "sticky", top: 0,
@@ -338,6 +342,10 @@ export default function AppShell() {
                     }
                 }}
                 anchorOrigin={{vertical: "bottom", horizontal: "center"}}
+                // Over a page's own bar at the bottom (SCORE's), which
+                // stands on the narrow window's status line.
+                sx={{mb: "calc(var(--page-bar-height, 0px) + "
+                    + "var(--app-status-bar, 0px))"}}
             >
                 {notice ? (
                     <Alert severity={notice.severity} variant="filled"

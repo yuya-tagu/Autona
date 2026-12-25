@@ -42,12 +42,14 @@ import {
     Characters,
     NO_PICK,
     characterPick,
+    sameValue,
 } from "../Top8Page/characterPick";
 import {ColorRow} from "../CommentaryPage/SideCards";
+import {TEAM_HEAD_HEIGHT, changedSx} from "./Match";
 
-// The SCORE page's cards (ADR-005 S4aa): the Qt SCORE panel's player cards
-// with their details (an accordion in the card), the team cards, the score panel and the crew
-// board's team columns. They render the board as the page draws it (the
+// The SCORE page's cards (ADR-005 S4aa): the player cards with their details
+// (an accordion in the card), the team columns and the crew board's (what is
+// between the teams is Match.tsx's). They render the board as the page draws it (the
 // unapplied values of a held board, else the state) and hand every edit to
 // the page, which writes it through /api/v1. Every choice goes as an
 // identifier -- a country or region code, a character's en_name and skin
@@ -136,13 +138,16 @@ export interface CharacterList {
 
 // A text field of the board: the state's (or the held board's) value, what is
 // typed sent as useStateField sends it.
-export function StateLine({label, value, send, multiline, width, placeholder}: {
+// `changed`: the stream does not show this value yet.
+export function StateLine({label, value, send, multiline, flex, placeholder,
+                           changed}: {
     label: string;
     value: string;
     send: (value: string) => unknown;
     multiline?: boolean;
-    width?: number;
+    flex?: string;
     placeholder?: string;
+    changed?: boolean;
 }) {
     // The controls are for fields with suggestions.
     const {pick, replace, ...field} = useStateField(value, send);
@@ -155,7 +160,7 @@ export function StateLine({label, value, send, multiline, width, placeholder}: {
             multiline={multiline}
             minRows={multiline ? 2 : undefined}
             slotProps={{htmlInput: {maxLength: multiline ? NOTE_MAX : LINE_MAX}}}
-            sx={width ? {width, flexShrink: 0} : {flex: 1, minWidth: 0}}
+            sx={{flex: flex ?? 1, minWidth: 0, ...changedSx(changed)}}
         />
     );
 }
@@ -167,12 +172,15 @@ const filterMatchNames = createFilterOptions<string>();
 // field's. `onOpen`: the list is about to show (read it again). The list
 // shows every name until something is typed (as the Qt combo's does), then
 // the ones that match.
-export function MatchField({label, value, send, options, onOpen}: {
+export function MatchField({label, value, send, options, onOpen, flex,
+                            changed}: {
     label: string;
     value: string;
     send: (value: string) => unknown;
     options: string[];
     onOpen?: () => void;
+    flex: string;
+    changed?: boolean;
 }) {
     const {pick, replace, ...field} = useStateField(value, send);
     // As NameField's: Enter takes a name the keyboard moved to only (the
@@ -186,7 +194,7 @@ export function MatchField({label, value, send, options, onOpen}: {
             disableClearable
             openOnFocus
             size="small"
-            sx={{flex: 1, minWidth: 0}}
+            sx={{flex, minWidth: 0, ...changedSx(changed)}}
             options={options}
             filterOptions={(names, state) => (typed
                 ? filterMatchNames(names, state) : names)}
@@ -246,12 +254,13 @@ export function loadBody(player: AutonaPlayerDbEntry): {key: string} | {tag: str
 
 // The tag with the player database's suggestions: the Commentary page's
 // NameField (S4b decision 16). A pick loads the player into the slot.
-function NameField({label, value, send, players, onPick}: {
+function NameField({label, value, send, players, onPick, changed}: {
     label: string;
     value: string;
     send: (value: string) => unknown;
     players: AutonaPlayerDbEntry[];
     onPick: (player: AutonaPlayerDbEntry) => Promise<unknown>;
+    changed: boolean;
 }) {
     const {pick, replace, ...field} = useStateField(value, send);
     const [focused, setFocused] = React.useState(false);
@@ -266,7 +275,8 @@ function NameField({label, value, send, players, onPick}: {
             disableClearable
             openOnFocus
             size="small"
-            sx={{flex: 1, minWidth: 0}}
+            // On a line of its own where the tag beside it would squeeze it.
+            sx={{flex: "3 1 128px", minWidth: 0, ...changedSx(changed)}}
             options={players}
             filterOptions={filterPlayers}
             getOptionLabel={playerLabel}
@@ -313,6 +323,35 @@ function NameField({label, value, send, players, onPick}: {
                 />
             )}
         />
+    );
+}
+
+// The heading of what opens under it. `changed`: something in it is not on
+// the stream yet.
+export function ExpandButton({open, onToggle, controls, changed, children}: {
+    open: boolean;
+    onToggle: () => void;
+    controls: string;
+    changed?: boolean;
+    children: React.ReactNode;
+}) {
+    return (
+        <Button
+            size="small"
+            color="inherit"
+            onClick={onToggle}
+            aria-expanded={open}
+            // Not in the page while it is closed.
+            aria-controls={open ? controls : undefined}
+            endIcon={<ExpandMore sx={{
+                transform: open ? "rotate(180deg)" : "none",
+                transition: "transform 0.2s",
+            }}/>}
+            sx={{px: 0.5, minWidth: 0,
+                 color: changed ? "warning.main" : "text.secondary"}}
+        >
+            {children}
+        </Button>
     );
 }
 
@@ -395,10 +434,11 @@ function noList<T>(status: number | undefined): T[] | null {
     return status === 409 ? null : [];
 }
 
-function RegionField({code, regions, send}: {
+function RegionField({code, regions, send, changed}: {
     code: string;
     regions: RegionEntry[] | null;
     send: (code: string) => unknown;
+    changed: boolean;
 }) {
     const [shown, choose] = useStateChoice(code, send);
     const label = i18n.t("score_region");
@@ -413,6 +453,7 @@ function RegionField({code, regions, send}: {
                         inputLabel: {shrink: true}}}
             value={known ? shown : ""}
             onChange={(event) => choose(event.target.value)}
+            sx={changedSx(changed)}
         >
             <MenuItem value="">{i18n.t("score_region_none")}</MenuItem>
             {(regions ?? []).map((region) => (
@@ -453,7 +494,9 @@ function VariantField({value, variants, send, label}: {
     );
 }
 
-function CharacterRow({row, rows, value, characters, variants, game, send}: {
+// `pick` false: the variant alone (the character is picked over the details).
+function CharacterRow({row, rows, value, characters, variants, game, send,
+                       pick: picks = true}: {
     row: number;
     rows: number;
     // The slot's character[row].
@@ -462,6 +505,7 @@ function CharacterRow({row, rows, value, characters, variants, game, send}: {
     variants: VariantEntry[] | null;
     game: string;
     send: (row: number, sent: CharacterSent) => Promise<unknown>;
+    pick?: boolean;
 }) {
     const pick = React.useMemo(
         () => (characters ? characterPick(value, characters) : NO_PICK),
@@ -478,18 +522,24 @@ function CharacterRow({row, rows, value, characters, variants, game, send}: {
     const variant = text(fields(fields(value).variant).en_name);
     const label = rows > 1
         ? i18n.t("score_character_row", {row}) : i18n.t("score_character");
+    const offersVariant = variants !== null && variants.length > 0;
+    if (!picks && !offersVariant) {
+        return null;
+    }
     return (
         <Stack direction="row" spacing={1} alignItems="center">
-            <Box sx={{flex: 1, minWidth: 0}}>
-                <CharacterSelects
-                    pick={pick}
-                    characters={characters}
-                    send={sendPick}
-                    characterLabel={label}
-                    colorLabel={i18n.t("score_color")}
-                />
-            </Box>
-            {variants && variants.length > 0 && (
+            {picks && (
+                <Box sx={{flex: 1, minWidth: 0}}>
+                    <CharacterSelects
+                        pick={pick}
+                        characters={characters}
+                        send={sendPick}
+                        characterLabel={label}
+                        colorLabel={i18n.t("score_color")}
+                    />
+                </Box>
+            )}
+            {offersVariant && (
                 <VariantField
                     value={variant}
                     variants={variants}
@@ -501,15 +551,89 @@ function CharacterRow({row, rows, value, characters, variants, game, send}: {
     );
 }
 
+// Whether a value of the slot is not the published one (nothing published to
+// compare with: not).
+function differs(player: Fields, published: Fields | null, key: string) {
+    return published !== null
+        && !sameValue(player[key] ?? "", published[key] ?? "");
+}
+
+// Over the pickers: their list could not be read.
+function CharactersFailed({characters}: {characters: CharacterList}) {
+    if (!characters.failed) {
+        return null;
+    }
+    return (
+        <Alert
+            severity="warning"
+            action={
+                <Button color="inherit" size="small"
+                        onClick={characters.reload}>
+                    {i18n.t("top8_characters_reload")}
+                </Button>
+            }
+        >
+            {i18n.t("top8_characters_unavailable")}
+        </Alert>
+    );
+}
+
+// The slot's characters, one row each.
+function CharacterRows({team, slot, player, published, characters, variants,
+                        game, actions, pick = true}: {
+    team: number;
+    slot: number;
+    player: Fields;
+    published: Fields | null;
+    characters: Characters | null;
+    variants: VariantEntry[] | null;
+    game: string;
+    actions: PlayerActions;
+    pick?: boolean;
+}) {
+    const send = React.useCallback(
+        (row: number, sent: CharacterSent) =>
+            actions.sendCharacter(team, slot, row, sent),
+        [actions, team, slot]);
+    const rows = numbered(player.character);
+    const known = published === null ? null : fields(published.character);
+    return (
+        <>
+            {rows.map((key) => (
+                <Box key={key} sx={changedSx(
+                    differs(fields(player.character), known, key))}>
+                    <CharacterRow
+                        row={Number(key)}
+                        rows={rows.length}
+                        value={fields(player.character)[key]}
+                        characters={characters}
+                        variants={variants}
+                        game={game}
+                        send={send}
+                        pick={pick}
+                    />
+                </Box>
+            ))}
+        </>
+    );
+}
+
+// What only the details show: their heading says so while they are closed.
+const DETAIL_KEYS = ["twitter", "seed", "country", "state", "custom_textbox"];
+
 // The player's details, opened under the name field (an accordion in the
 // card). Closed by default; the lists are read only while it is open.
-export function PlayerDetails({open, onToggle, team, slot, player, characters,
-                               game, actions}: {
+export function PlayerDetails({open, onToggle, team, slot, player, published,
+                               picksOutside, characters, game, actions}: {
     open: boolean;
     onToggle: () => void;
     team: number;
     slot: number;
     player: Fields;
+    // The slot as the stream shows it; null: not compared.
+    published: Fields | null;
+    // The characters are picked in the card, over the details.
+    picksOutside: boolean;
     characters: CharacterList;
     game: string;
     actions: PlayerActions;
@@ -528,32 +652,31 @@ export function PlayerDetails({open, onToggle, team, slot, player, characters,
     const send = React.useCallback(
         (sent: PlayerFieldsSent) => actions.sendFields(team, slot, sent),
         [actions, team, slot]);
-    const sendCharacter = React.useCallback(
-        (row: number, sent: CharacterSent) =>
-            actions.sendCharacter(team, slot, row, sent),
-        [actions, team, slot]);
     const seed = count(player.seed);
-    const rows = numbered(player.character);
     const regionId = `score-details-${team}-${slot}`;
+    const changed = (key: string) => differs(player, published, key);
+    const hiddenChange = DETAIL_KEYS.some(changed)
+        || (!picksOutside && changed("character"));
 
     return (
         <Box>
-            <Button
-                size="small"
-                color="inherit"
-                onClick={onToggle}
-                aria-expanded={open}
-                aria-controls={regionId}
-                endIcon={<ExpandMore sx={{
-                    transform: open ? "rotate(180deg)" : "none",
-                    transition: "transform 0.2s",
-                }}/>}
-                sx={{px: 0.5, minWidth: 0, color: "text.secondary"}}
-            >
-                {i18n.t("score_details")}
-            </Button>
+            <Stack direction="row" alignItems="center"
+                   justifyContent="space-between">
+                <ExpandButton open={open} onToggle={onToggle}
+                              controls={regionId} changed={hiddenChange}>
+                    {i18n.t("score_details")}
+                </ExpandButton>
+                {/* Shown with the details closed too. Edited in them (the
+                    seed field). */}
+                {seed > 0 && (
+                    <Typography variant="body2" color="text.secondary"
+                                sx={{flexShrink: 0}}>
+                        {i18n.t("score_seed", {seed})}
+                    </Typography>
+                )}
+            </Stack>
             <Collapse in={open} unmountOnExit>
-                <Stack id={regionId} spacing={1.5} sx={{pt: 1}}>
+                <Stack id={regionId} spacing={1.25} sx={{pt: 1}}>
                     {/* No real name field: a loaded player still brings it
                         into the state, and PATCH .../fields still takes
                         `name`. */}
@@ -562,6 +685,7 @@ export function PlayerDetails({open, onToggle, team, slot, player, characters,
                             label={i18n.t("score_twitter")}
                             value={text(player.twitter)}
                             send={(value) => send({twitter: value})}
+                            changed={changed("twitter")}
                         />
                         {/* Sent on Enter or leaving the field, as the score's:
                             each pause in the typing would be another seed and
@@ -572,52 +696,44 @@ export function PlayerDetails({open, onToggle, team, slot, player, characters,
                             range={SEED_RANGE}
                             percent={false}
                             step={1}
-                            width={112}
+                            width={96}
                             emptyAs={0}
+                            sx={changedSx(changed("seed"))}
                             send={(value) => send({seed: value})}
                         />
                     </Stack>
-                    <CountryField
-                        code={country}
-                        countries={countries}
-                        send={(code) => send({country_code: code})}
-                        label={i18n.t("score_country")}
-                    />
+                    <Box sx={changedSx(changed("country"))}>
+                        <CountryField
+                            code={country}
+                            countries={countries}
+                            send={(code) => send({country_code: code})}
+                            label={i18n.t("score_country")}
+                        />
+                    </Box>
                     <RegionField
                         code={text(fields(player.state).code)}
                         regions={country ? regions : []}
                         send={(code) => send({state_code: code})}
+                        changed={changed("state")}
                     />
-                    {characters.failed && (
-                        <Alert
-                            severity="warning"
-                            action={
-                                <Button color="inherit" size="small"
-                                        onClick={characters.reload}>
-                                    {i18n.t("top8_characters_reload")}
-                                </Button>
-                            }
-                        >
-                            {i18n.t("top8_characters_unavailable")}
-                        </Alert>
-                    )}
-                    {rows.map((key) => (
-                        <CharacterRow
-                            key={key}
-                            row={Number(key)}
-                            rows={rows.length}
-                            value={fields(player.character)[key]}
-                            characters={characters.list}
-                            variants={variants}
-                            game={game}
-                            send={sendCharacter}
-                        />
-                    ))}
+                    {!picksOutside && <CharactersFailed characters={characters}/>}
+                    <CharacterRows
+                        team={team}
+                        slot={slot}
+                        player={player}
+                        published={published}
+                        characters={characters.list}
+                        variants={variants}
+                        game={game}
+                        actions={actions}
+                        pick={!picksOutside}
+                    />
                     <StateLine
                         label={i18n.t("score_note")}
                         value={text(player.custom_textbox)}
                         send={(value) => send({custom_textbox: value})}
                         multiline
+                        changed={changed("custom_textbox")}
                     />
                     <Stack direction="row" alignItems="center">
                         <Button color="error" size="small"
@@ -633,8 +749,8 @@ export function PlayerDetails({open, onToggle, team, slot, player, characters,
 
 // ── the player card ──
 
-export function PlayerCard({team, slot, slots, player, showSponsor, players,
-                            characters, game, actions}: {
+export function PlayerCard({team, slot, slots, player, published, showSponsor,
+                            picksOutside, players, characters, game, actions}: {
     // The state team (the column), and the slot in it.
     team: number;
     slot: number;
@@ -642,7 +758,11 @@ export function PlayerCard({team, slot, slots, player, showSponsor, players,
     // one, the card has no title and no moves).
     slots: number;
     player: Fields;
+    // The slot as the stream shows it; null: not compared.
+    published: Fields | null;
     showSponsor: boolean;
+    // There is room to pick the character in the card, not in the details.
+    picksOutside: boolean;
     players: AutonaPlayerDbEntry[];
     characters: CharacterList;
     game: string;
@@ -655,84 +775,95 @@ export function PlayerCard({team, slot, slots, player, showSponsor, players,
     const onPick = React.useCallback(
         (picked: AutonaPlayerDbEntry) => actions.load(team, slot, picked),
         [actions, team, slot]);
-    const seed = count(player.seed);
 
     return (
-        <Card variant="outlined" component="section"
-              aria-label={i18n.t("score_card", {team, slot})} sx={{p: 1}}>
-            <Stack spacing={1}>
-                {/* The slot's title and its moves: with one player a team
-                    the Qt card has neither. */}
-                {slots > 1 && (
-                    <Stack direction="row" alignItems="center" spacing={0.5}>
-                        <Typography variant="body2" color="text.secondary"
-                                    sx={{flex: 1}}>
-                            {i18n.t("score_player", {slot})}
-                        </Typography>
-                        <IconButton
-                            size="small"
-                            aria-label={i18n.t("score_move_up", {team, slot})}
-                            disabled={slot <= 1}
-                            onClick={() => actions.move(team, slot, slot - 1)}
-                        >
-                            <ArrowUpward fontSize="small"/>
-                        </IconButton>
-                        <IconButton
-                            size="small"
-                            aria-label={i18n.t("score_move_down", {team, slot})}
-                            disabled={slot >= slots}
-                            onClick={() => actions.move(team, slot, slot + 1)}
-                        >
-                            <ArrowDownward fontSize="small"/>
-                        </IconButton>
-                    </Stack>
-                )}
+        <Stack component="section" spacing={1}
+               aria-label={i18n.t("score_card", {team, slot})}
+               sx={slots > 1 ? {pt: 0.5, borderTop: "1px solid",
+                                borderColor: "autona.borderDefault"} : {}}>
+            {/* The slot's title and its moves: not with one player a team. */}
+            {slots > 1 && (
+                <Stack direction="row" alignItems="center" spacing={0.5}>
+                    <Typography variant="body2" color="text.secondary"
+                                sx={{flex: 1}}>
+                        {i18n.t("score_player", {slot})}
+                    </Typography>
+                    <IconButton
+                        size="small"
+                        aria-label={i18n.t("score_move_up", {team, slot})}
+                        disabled={slot <= 1}
+                        onClick={() => actions.move(team, slot, slot - 1)}
+                    >
+                        <ArrowUpward fontSize="small"/>
+                    </IconButton>
+                    <IconButton
+                        size="small"
+                        aria-label={i18n.t("score_move_down", {team, slot})}
+                        disabled={slot >= slots}
+                        onClick={() => actions.move(team, slot, slot + 1)}
+                    >
+                        <ArrowDownward fontSize="small"/>
+                    </IconButton>
+                </Stack>
+            )}
+            <Stack direction="row" flexWrap="wrap" useFlexGap
+                   columnGap={1} rowGap={1.25}>
                 {showSponsor && (
                     <StateLine
                         label={i18n.t("score_sponsor")}
                         value={text(player.team)}
                         send={(value) => send({prefix: value})}
+                        flex="1 1 72px"
+                        changed={differs(player, published, "team")}
                     />
                 )}
-                <Stack direction="row" alignItems="center" spacing={1}>
-                    <NameField
-                        label={i18n.t("score_player_name", {team})}
-                        value={text(player.name)}
-                        send={(value) => send({gamerTag: value})}
-                        players={players}
-                        onPick={onPick}
-                    />
-                    {/* The Qt card's seedDisplay: shown with the details
-                        closed too. Edited in the details (the seed field). */}
-                    {seed > 0 && (
-                        <Typography variant="body2" color="text.secondary"
-                                    sx={{flexShrink: 0}}>
-                            {i18n.t("score_seed", {seed})}
-                        </Typography>
-                    )}
-                </Stack>
-                <PlayerDetails
-                    open={details}
-                    onToggle={() => setDetails((value) => !value)}
+                <NameField
+                    label={i18n.t("score_player_name", {team})}
+                    value={text(player.name)}
+                    send={(value) => send({gamerTag: value})}
+                    players={players}
+                    onPick={onPick}
+                    changed={differs(player, published, "name")}
+                />
+            </Stack>
+            {picksOutside && <CharactersFailed characters={characters}/>}
+            {picksOutside && (
+                <CharacterRows
                     team={team}
                     slot={slot}
                     player={player}
-                    characters={characters}
+                    published={published}
+                    characters={characters.list}
+                    variants={null}
                     game={game}
                     actions={actions}
                 />
-            </Stack>
-        </Card>
+            )}
+            <PlayerDetails
+                open={details}
+                onToggle={() => setDetails((value) => !value)}
+                team={team}
+                slot={slot}
+                player={player}
+                published={published}
+                picksOutside={picksOutside}
+                characters={characters}
+                game={game}
+                actions={actions}
+            />
+        </Stack>
     );
 }
 
-// ── the team card (boards 1/2) ──
+// ── a team's column (boards 1/2) ──
 
-export function TeamCard({team, data, label, named, sendName, sendLosers,
-                          children}: {
+export function TeamCard({team, data, published, label, named, sendName,
+                          sendLosers, children}: {
     team: number;
     data: Fields;
-    // "TEAM N" over the card (the team board).
+    // The team as the stream shows it; null: not compared.
+    published: Fields | null;
+    // "TEAM N" over the column (the team board), not "NP".
     label: boolean;
     // The team name shows (the team board, or the singles board built with
     // more than one player a team: the Qt board's rule).
@@ -745,101 +876,49 @@ export function TeamCard({team, data, label, named, sendName, sendLosers,
         Boolean(data.losers),
         React.useCallback((value: boolean) => sendLosers(team, value),
                           [team, sendLosers]));
+    const color = `p${team}color`;
     return (
-        <Card variant="outlined" component="section"
-              aria-label={i18n.t("score_team", {team})}
-              sx={{flex: 1, minWidth: 0}}>
-            <CardContent>
-                <Stack spacing={1}>
-                    <Stack direction="row" alignItems="center" spacing={1}>
-                        {label && (
-                            <Typography variant="subtitle2" component="h3">
-                                {i18n.t("score_team", {team})}
-                            </Typography>
-                        )}
-                        <Box sx={{flex: 1}}/>
-                        <FormControlLabel
-                            sx={{mr: 0}}
-                            control={
-                                <Checkbox
-                                    size="small"
-                                    checked={losers}
-                                    onChange={(event) =>
-                                        chooseLosers(event.target.checked)}
-                                    slotProps={{input: {"aria-label":
-                                        i18n.t("score_losers_of", {team})}}}
-                                />
-                            }
-                            label={i18n.t("score_losers")}
+        <Box component="section" aria-label={i18n.t("score_team", {team})}
+             sx={{gridArea: `team${team}`, minWidth: 0,
+                  borderStyle: "solid", borderColor: `${color}.main`,
+                  borderWidth: {xs: "0 0 0 3px", sm: "2px 0 0 0"},
+                  pl: {xs: 1, sm: 0}, pt: {xs: 0, sm: 0.5}}}>
+            <Stack direction="row" alignItems="center" spacing={1}
+                   sx={{minHeight: TEAM_HEAD_HEIGHT, mb: 1}}>
+                <Typography variant="body2" fontWeight={700}
+                            component={label ? "h3" : "span"}
+                            sx={{flex: 1, color: `${color}.light`}}>
+                    {i18n.t(label ? "score_team" : "score_side", {team})}
+                </Typography>
+                <FormControlLabel
+                    sx={{mr: 0, color: published !== null
+                        && losers !== Boolean(published.losers)
+                        ? "warning.main" : undefined}}
+                    control={
+                        <Checkbox
+                            size="small"
+                            checked={losers}
+                            onChange={(event) =>
+                                chooseLosers(event.target.checked)}
+                            slotProps={{input: {"aria-label":
+                                i18n.t("score_losers_of", {team})}}}
                         />
-                    </Stack>
-                    {named && (
-                        <StateLine
-                            label={i18n.t("score_team_name")}
-                            value={text(data.teamName)}
-                            send={(value) => sendName(team, value)}
-                        />
-                    )}
-                    {children}
-                </Stack>
-            </CardContent>
-        </Card>
-    );
-}
-
-// ── the score panel ──
-
-export const SCORE_RANGE: [number, number] = [0, 99];
-
-export function ScorePanel({scores, adjust, set, reset, swap}: {
-    scores: [number, number];
-    adjust: (team: number, delta: number) => void;
-    set: (team: number, value: number) => Promise<unknown>;
-    reset: () => void;
-    swap: () => void;
-}) {
-    return (
-        <Card variant="outlined" component="section"
-              aria-label={i18n.t("score_scores")}>
-            <CardContent>
-                <Stack spacing={1}>
-                    <Stack direction="row" spacing={1}>
-                        {[1, 2].map((team) => (
-                            <Stack key={team} spacing={1} alignItems="stretch"
-                                   sx={{flex: 1}}>
-                                <Button variant="outlined"
-                                        aria-label={i18n.t("score_up", {team})}
-                                        onClick={() => adjust(team, 1)}>
-                                    +1
-                                </Button>
-                                <Box sx={{display: "flex", justifyContent: "center"}}>
-                                    <RangeField
-                                        label={i18n.t("score_score_of", {team})}
-                                        value={scores[team - 1]}
-                                        range={SCORE_RANGE}
-                                        percent={false}
-                                        step={1}
-                                        width={120}
-                                        send={(value) => set(team, value)}
-                                    />
-                                </Box>
-                                <Button variant="outlined"
-                                        aria-label={i18n.t("score_down", {team})}
-                                        onClick={() => adjust(team, -1)}>
-                                    -1
-                                </Button>
-                            </Stack>
-                        ))}
-                    </Stack>
-                    <Button variant="outlined" onClick={reset}>
-                        {i18n.t("score_score_reset")}
-                    </Button>
-                    <Button variant="outlined" onClick={swap}>
-                        {i18n.t("score_swap")}
-                    </Button>
-                </Stack>
-            </CardContent>
-        </Card>
+                    }
+                    label={i18n.t("score_losers")}
+                />
+            </Stack>
+            <Stack spacing={1}>
+                {named && (
+                    <StateLine
+                        label={i18n.t("score_team_name")}
+                        value={text(data.teamName)}
+                        send={(value) => sendName(team, value)}
+                        changed={differs(data, published, "teamName")}
+                    />
+                )}
+                {children}
+            </Stack>
+        </Box>
     );
 }
 
@@ -872,7 +951,7 @@ export function CrewTeamCard({team, data, members, sendName, sendColor,
         <Card variant="outlined" component="section"
               aria-label={i18n.t("score_team", {team})}
               sx={{flex: 1, minWidth: 0}}>
-            <CardContent>
+            <CardContent sx={{p: 1.25, "&:last-child": {pb: 1.25}}}>
                 <Stack spacing={1}>
                     <Typography variant="subtitle2" component="h3">
                         {i18n.t("score_team", {team})}
