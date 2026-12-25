@@ -7,6 +7,7 @@ OBS 等のブラウザソースで読み込んで使用します。
 `/include/` には各テンプレート共通で使うユーティリティ（`globals.js`）と、
 利用ライブラリ（`gsap`・`jquery`）を同梱しています。リザルト画像・サムネイルの同梱テンプレートが共有する
 `thumbnail_assets.js`・`result.js`・`result.css`・`result_team.css` もここにあります。
+`line_seed_jp.css` は、同梱の LINE Seed JP（Bold）を読み込む CSS です。太さ 700 までのページで使います（800 は同梱していません）。
 
 ### 新しいデザインを作る（BOARD / 実況 / TOP 8。AI に頼んで作る）
 
