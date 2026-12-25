@@ -49,8 +49,16 @@ $ZipPath = (Resolve-Path $ZipPath).Path
 $version = (Get-Content (Join-Path $root "assets\versions.json") -Raw | ConvertFrom-Json).program
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("autona_smoke_" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $work | Out-Null
+# Not %TEMP%: on GitHub's runners it is an 8.3 path (C:\Users\RUNNER~1\...),
+# and apply_update.ps1's ZIP-slip guard then rejects every entry -- it
+# compares the staging path as given with GetFullPath's, which expands the
+# short name. An ordinary account's %TEMP% has no short name in it.
+$scratch = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $root }
+$work = Join-Path $scratch ("autona_smoke_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Path (Join-Path $work "temp") | Out-Null
+# The app and the helper started below meet in %TEMP%\autona_update.
+$env:TEMP = Join-Path $work "temp"
+$env:TMP = $env:TEMP
 
 if (Get-Process -Name "Autona" -ErrorAction SilentlyContinue) {
     throw "Autona is running. This script ends the Autona it starts; close yours first."
@@ -166,8 +174,7 @@ try {
         # The updater's work folder (AutonaUpdater._update_workdir): main.py
         # looks for the helper's lock there.
         $updating = Join-Path $env:TEMP "autona_update"
-        Remove-Item -LiteralPath $updating -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Path $updating | Out-Null
+        New-Item -ItemType Directory -Path $updating -Force | Out-Null
         Copy-Item -LiteralPath $ZipPath (Join-Path $updating "update.zip")
         Copy-Item -LiteralPath (Join-Path $fresh "Autona\assets\apply_update.ps1") $updating
 
@@ -178,9 +185,17 @@ try {
             '-NoProfile -ExecutionPolicy Bypass -File "{0}" -ParentPid {1} -Zip "{2}" -InstallDir "{3}" -Staging "{4}"' -f
             (Join-Path $updating "apply_update.ps1"), $ended.Id, (Join-Path $updating "update.zip"), $app, (Join-Path $updating "staging"))
         $null = $helper.Handle    # keeps ExitCode readable once it has ended
-        if (-not $helper.WaitForExit(600000)) {
-            Save-Evidence "update" $app
-            throw "[update] apply_update.ps1 did not end within 10 minutes (a failure dialog waits for a click)"
+        # A failure shows a dialog that waits for a click: read it off the log.
+        $updateLog = Join-Path $app "assets\update_log.txt"
+        $deadline = (Get-Date).AddMinutes(10)
+        while (-not $helper.WaitForExit(1000)) {
+            $failed = (Test-Path -LiteralPath $updateLog) -and
+                (Select-String -LiteralPath $updateLog -Pattern "  FAILED: " -Quiet)
+            if ($failed -or (Get-Date) -gt $deadline) {
+                Save-Evidence "update" $app
+                Stop-Process -Id $helper.Id -Force
+                throw "[update] apply_update.ps1 failed or did not end within 10 minutes"
+            }
         }
         if ($helper.ExitCode -ne 0) {
             Save-Evidence "update" $app
