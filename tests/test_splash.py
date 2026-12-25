@@ -349,14 +349,13 @@ def test_the_window_animates_on_its_own_thread_and_finishes_promptly(
         # (the first sweep's: the pause holds a frame for a dot count).
         assert _wait(lambda: splash.frames_shown >= 5)
     finally:
-        started = time.monotonic()
         splash.finish(object())
-        took = time.monotonic() - started
-    assert took < autona_splash.FINISH_JOIN_S
     assert not splash.running
     assert _window_facts(hwnd) is None
     assert splash.error is None
-    assert len(marks) == 1 and marks[0].startswith("splash: ")
+    # The thread stopped within the join (FINISH_JOIN_S): past it, the note
+    # says so instead. Not timed from here: a loaded machine adds its own.
+    assert len(marks) == 1 and " frames over " in marks[0], marks
     splash.finish(object())          # once is enough
     assert len(marks) == 1
 

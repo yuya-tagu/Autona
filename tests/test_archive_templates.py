@@ -310,8 +310,9 @@ def test_a_template_is_fsynced_before_the_replace(folder, monkeypatch):
         return realFsync(fd)
 
     def replace(src, dst):
+        # Once it went through: a locked file (Windows) is tried again.
+        realReplace(src, dst)
         events.append("replace")
-        return realReplace(src, dst)
 
     monkeypatch.setattr(templates.os, "fsync", fsync)
     monkeypatch.setattr(templates.os, "replace", replace)
