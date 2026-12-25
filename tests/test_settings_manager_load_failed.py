@@ -22,6 +22,7 @@ by every write while it still cannot be opened:
 import ast
 import datetime
 import os
+import threading
 import types
 from pathlib import Path
 
@@ -705,15 +706,20 @@ def test_the_saved_file_is_on_disk_before_it_replaces_settings_json(
     # must not leave an empty file in its place.
     order = []
     fsync, replace = os.fsync, os.replace
+    # os is the whole process's: a writer thread an earlier test left
+    # running (the state's files) goes through these too.
+    saving = threading.get_ident()
 
     def recordedFsync(fd):
-        order.append("fsync")
+        if threading.get_ident() == saving:
+            order.append("fsync")
         fsync(fd)
 
     def recordedReplace(src, dst):
         # Once it went through: a locked file (Windows) is tried again.
         replace(src, dst)
-        order.append("replace")
+        if threading.get_ident() == saving:
+            order.append("replace")
 
     monkeypatch.setattr(os, "fsync", recordedFsync)
     monkeypatch.setattr(os, "replace", recordedReplace)

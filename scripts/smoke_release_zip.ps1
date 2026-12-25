@@ -54,7 +54,8 @@ $OutDir = (Resolve-Path $OutDir).Path
 # Not %TEMP%: on GitHub's runners it is an 8.3 path (C:\Users\RUNNER~1\...),
 # and apply_update.ps1's ZIP-slip guard then rejects every entry -- it
 # compares the staging path as given with GetFullPath's, which expands the
-# short name. An ordinary account's %TEMP% has no short name in it.
+# short name. A user's %TEMP% can be one too: that is the helper's to fix,
+# and is not checked here.
 $scratch = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $root }
 $work = Join-Path $scratch ("autona_smoke_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path (Join-Path $work "temp") | Out-Null
