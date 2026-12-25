@@ -69,8 +69,21 @@ function Save-Evidence([string]$label, [string]$app) {
         $path = Join-Path $app $log
         if (Test-Path -LiteralPath $path) {
             Copy-Item -LiteralPath $path (Join-Path $OutDir ("$label-" + (Split-Path $log -Leaf)))
+            Write-Host "::group::$label $log"
+            Get-Content -LiteralPath $path -Encoding UTF8 -Tail 60 | ForEach-Object { Write-Host $_ }
+            Write-Host "::endgroup::"
         }
     }
+}
+
+# A first launch asks whether other devices on the LAN may connect, and
+# starts the web server only once that is answered (src/Autona.py
+# _StartWebServer). Nobody is here to click: put the answer "No" where the
+# dialog saves it. No BOM: Windows PowerShell's -Encoding UTF8 writes one.
+function Set-LanAnswer([string]$app) {
+    $settings = Join-Path $app "user_data\settings.json"
+    if (Test-Path -LiteralPath $settings) { throw "the release ships $settings" }
+    [System.IO.File]::WriteAllText($settings, '{"general": {"webserver_listen_lan": false}}')
 }
 
 function Stop-Autona {
@@ -96,6 +109,7 @@ function Test-Running([string]$label, [string]$app) {
         $deadline = (Get-Date).AddSeconds(180)
         while ((Get-Date) -lt $deadline -and -not ($health -and $shown)) {
             Start-Sleep -Seconds 1
+            if (-not (Get-Process -Name "Autona" -ErrorAction SilentlyContinue)) { throw "[$label] Autona exited while starting" }
             if (-not $health) {
                 try { $health = (Invoke-RestMethod "$base/api/v1/health" -TimeoutSec 5).data } catch {}
             }
@@ -103,7 +117,10 @@ function Test-Running([string]$label, [string]$app) {
                 $shown = [bool](Select-String -LiteralPath $log -Pattern "STARTUP phase=panel-shown" -Quiet)
             }
         }
-        if (-not $health) { throw "[$label] no answer from $base/api/v1/health within 180 s" }
+        if (-not $health) {
+            $titles = (Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }) -join "; "
+            throw "[$label] no answer from $base/api/v1/health within 180 s. Open windows: $titles"
+        }
         if ($health.version -ne $version) { throw "[$label] runs version $($health.version), expected $version" }
         if (-not $shown) { throw "[$label] the first page was not drawn within 180 s" }
         $web = Invoke-WebRequest "$base/web" -UseBasicParsing -TimeoutSec 10
@@ -131,6 +148,7 @@ try {
     $fresh = Join-Path $work "fresh"
     [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $fresh)
     $app = Join-Path $fresh "Autona"
+    Set-LanAnswer $app
     Start-Process -FilePath (Join-Path $app "Autona.exe") -WorkingDirectory $app
     Test-Running "fresh" $app
     Stop-Autona
@@ -141,6 +159,7 @@ try {
         $installed = Join-Path $work "installed"
         [System.IO.Compression.ZipFile]::ExtractToDirectory($PreviousZip, $installed)
         $app = Join-Path $installed "Autona"
+        Set-LanAnswer $app
         $mine = Join-Path $app "user_data\smoke-user-file.txt"
         Set-Content -LiteralPath $mine -Value "kept"
 
