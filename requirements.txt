@@ -7,7 +7,6 @@ PyQtDarkThemeCglb
 Pillow
 Flask
 flask-cors
-python-dateutil==2.9.0
 # Pinned exactly: the Qt build determines the WebEngine resource files
 # (v8_context_snapshot.bin, *.pak, icudtl.dat). Keep Qt stable and bump only
 # intentionally; the external update helper can replace all files, so
@@ -22,12 +21,9 @@ shiboken6==6.11.0
 loguru==0.7.3
 flask-socketio
 simple_websocket
-termcolor==2.5.0
 orjson
 msgpack==1.1.0
-tqdm==2.2.3
 tzdata
-zstd==1.5.7.3
 # Archive commentary only. CPU model and native backend, no torch/numpy.
 pysilero-vad==3.4.1; sys_platform == "win32"
 # NOTE: countryflag was removed (2026-07): imports were already dropped from
