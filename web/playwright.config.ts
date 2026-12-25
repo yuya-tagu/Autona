@@ -14,7 +14,9 @@ export default defineConfig({
     // A worker's tests share its server and that server's state: a file's run
     // in order, and the files are what the workers divide.
     fullyParallel: false,
-    workers: 3,
+    // One on Windows: with three, a test's own request to its server failed
+    // now and then with "connect EADDRINUSE" (one CI run of three).
+    workers: process.platform === "win32" ? 1 : 3,
     forbidOnly: !!process.env.CI,
     retries: 0,
     timeout: 60_000,

@@ -77,7 +77,7 @@ autonaApp (session)
 
 CI は配布先と同じ Windows で回す。Linux でも動く（クラウドの作業環境など）。環境変数で、使う Python（`AUTONA_E2E_PYTHON`）と、ダウンロードできない環境の Chromium（`AUTONA_E2E_CHROMIUM` に実行ファイルのパス）を指定できる。固定している Playwright の Chromium と版が離れていると、`preview-origin.spec.ts` の「a preview frame sent to the app's own port」が枠の URL の報告の違いで落ちる（Chromium 159 で確認）。
 
-spec ファイルを 3 つのワーカーで分担する。**ヘッドレスはワーカーごとに 1 つ**で、state も別。同じファイルのテストは書いた順に同じワーカーで走る（失敗した後の残りは、別のワーカーに移ることがある）。どのファイルと同じサーバーになるかは実行ごとに変わる。ほかのファイルが残した状態を当てにせず、テストの初めに必要な状態へ戻す。1 ファイルだけ走らせるときは `--workers 1` を付けると、サーバーの起動が 1 つで済む。`npx playwright test` 自体を同時に 2 つ以上走らせると、コンソールログと HTML レポートを上書きし合う。
+spec ファイルを、Windows では 1 つ、ほかでは 3 つのワーカーで分担する。Windows を 1 つにしているのは、3 つにするとテストからの API の呼び出しが `connect EADDRINUSE` でときどき落ちたため（CI 3 回のうち 1 回）。**ヘッドレスはワーカーごとに 1 つ**で、state も別。同じファイルのテストは書いた順に同じワーカーで走る（失敗した後の残りは、別のワーカーに移ることがある）。どのファイルと同じサーバーになるかは実行ごとに変わる。ほかのファイルが残した状態を当てにせず、テストの初めに必要な状態へ戻す。1 ファイルだけ走らせるときは `--workers 1` を付けると、サーバーの起動が 1 つで済む。`npx playwright test` 自体を同時に 2 つ以上走らせると、コンソールログと HTML レポートを上書きし合う。
 
 - global setup（`web/e2e/global-setup.ts`）がヘルパー `web/e2e/headless_server.py` を起動する。ヘルパーは L4 のスモークと同じ隔離（tmp の作業ディレクトリ・空きポート・`AUTONA_INSTANCE_TAG`）でヘッドレスを起動するので、開発者の `user_data/` `out/` `logs/` と起動中の Autona には触れない。ワーカーの分だけ順に起動し、コンソールログは `web/test-results/headless-console-<ワーカー番号>.txt` に残す。停止は Ctrl+Break、Windows 以外は SIGTERM（起動した PID だけ）
 - jest（`src/` だけ）と pytest（`tests/test_*.py` だけ）には拾われない
