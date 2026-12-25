@@ -2402,7 +2402,7 @@ async function pickPhase(dialog, name) {
 const refreshes = () => writes("POST", "/api/v1/tournament/sets:refresh");
 const loads = (n = 1) => writes("POST", `${BOARD}/${n}:load-set`);
 
-test("トーナメントから試合を取得 opens the page's dialog: the lists read, nothing fetched",
+test("大会から試合を取得 opens the page's dialog: the lists read, nothing fetched",
      async () => {
     server.sets = listOf(SET_ROWS, FETCHED);
     await selectionPage();
@@ -3109,7 +3109,7 @@ test("no timer row on the crew board", async () => {
     expect(screen.queryByTestId("score-follow")).toBeNull();
 });
 
-test("トーナメントから試合を取得: on boards 1/2 with a tournament, in a browser as well",
+test("大会から試合を取得: on boards 1/2 with a tournament, in a browser as well",
      async () => {
     // No tournament: there, not pressed, and says what it needs.
     await renderPage(false);

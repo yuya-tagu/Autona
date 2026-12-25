@@ -840,7 +840,7 @@
     "score_tournament": "大会名: {{name}}",
     "score_event": "種目: {{name}}",
     "score_display_name": "表示大会名",
-    "score_open_sets": "トーナメントから試合を取得",
+    "score_open_sets": "大会から試合を取得",
     "score_open_sets_needs": "事前設定で大会を読み込むと使えます",
     "score_phase": "フェーズ",
     "score_pool": "プール名",

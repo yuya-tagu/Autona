@@ -112,7 +112,7 @@ import {
 //   apply_immediately) turns the holding off and on; `held` follows it.
 // - any other board (the crew board, every headless board): the published
 //   state the page follows (the redux store's deltas), as every page does.
-// - boards 1/2's set selection (S4ab, SetSelection.tsx): トーナメントから試合を取得
+// - boards 1/2's set selection (S4ab, SetSelection.tsx): 大会から試合を取得
 //   opens the page's dialogs (the Qt set and station windows), and the
 //   timer row of a board following a set / stream / station: GET
 //   /scoreboards/{n}/follow, read again on each `scoreboard_follow` for it
@@ -718,7 +718,7 @@ function ScoreContent() {
     const pendingFailed = pendingError?.board === board && !pendingError.token;
     const pendingNeverRead = pendingFailed && pending?.board !== board;
     const boardPath = `/api/v1/scoreboards/${board}`;
-    // トーナメントから試合を取得 can be pressed (below): boards 1/2 with a tournament.
+    // 大会から試合を取得 can be pressed (below): boards 1/2 with a tournament.
     const setsOffered = held12 && text(tournament?.url) !== "";
     // The board is drawn (none of the returns below that wait or fail).
     const shown = format !== null && pendingSettled && !initializing
