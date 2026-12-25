@@ -341,7 +341,7 @@ export function PreparePanel({held, direct, scores, onStart}: {
             aria-label={i18n.t("score_prepare_title")}
             sx={{
                 gridArea: "middle", minWidth: 0,
-                display: "flex", gap: 1, p: 1,
+                display: "flex", gap: 1, px: 1, py: {xs: 0.25, sm: 1},
                 flexDirection: {xs: "row", sm: "column"},
                 flexWrap: {xs: "wrap", sm: "nowrap"},
                 alignItems: "center", justifyContent: "center",

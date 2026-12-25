@@ -355,18 +355,21 @@ test("a team of three keeps two columns, its cards stacked in its own", async ({
 });
 
 // ── the set selection (S4ab) ──
-// The e2e app has no tournament (no start.gg to load one from): the page
-// offers no set selection, and the board follows nothing.
+// The e2e app has no tournament (no start.gg to load one from): the page's
+// set selection cannot be opened, and the board follows nothing.
 
-test("with no tournament there is no set selection and no timer row", async ({page, request}) => {
+test("with no tournament the set selection says what it needs, and there is no timer row", async ({page, request}) => {
     const follow = await request.get(serverUrl("/api/v1/scoreboards/1/follow"));
     expect(follow.ok()).toBe(true);
     expect((await follow.json()).data?.poll).toBeNull();
 
     await page.goto(serverUrl("/web/scoreboard"));
     await expect(page.getByRole("combobox", {name: "1P player name"})).toBeVisible();
-    await expect(page.getByRole("button", {name: "Choose a match of the tournament"}))
-        .toHaveCount(0);
+    const choose = page.getByRole("button", {name: "Get a match from the tournament"});
+    await expect(choose).toBeDisabled();
+    await expect(page.getByText("Load a tournament in", {exact: false})).toBeVisible();
+    await page.getByRole("tab", {name: "Prepare next match"}).click();
+    await expect(choose).toBeVisible();
     await expect(page.getByTestId("score-follow")).toHaveCount(0);
 });
 

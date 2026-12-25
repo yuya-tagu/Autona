@@ -112,7 +112,7 @@ import {
 //   apply_immediately) turns the holding off and on; `held` follows it.
 // - any other board (the crew board, every headless board): the published
 //   state the page follows (the redux store's deltas), as every page does.
-// - boards 1/2's set selection (S4ab, SetSelection.tsx): 大会の試合を選ぶ
+// - boards 1/2's set selection (S4ab, SetSelection.tsx): トーナメントから試合を取得
 //   opens the page's dialogs (the Qt set and station windows), and the
 //   timer row of a board following a set / stream / station: GET
 //   /scoreboards/{n}/follow, read again on each `scoreboard_follow` for it
@@ -718,7 +718,7 @@ function ScoreContent() {
     const pendingFailed = pendingError?.board === board && !pendingError.token;
     const pendingNeverRead = pendingFailed && pending?.board !== board;
     const boardPath = `/api/v1/scoreboards/${board}`;
-    // 大会の試合を選ぶ is offered (below): boards 1/2 with a tournament.
+    // トーナメントから試合を取得 can be pressed (below): boards 1/2 with a tournament.
     const setsOffered = held12 && text(tournament?.url) !== "";
     // The board is drawn (none of the returns below that wait or fail).
     const shown = format !== null && pendingSettled && !initializing
@@ -1578,13 +1578,36 @@ function ScoreContent() {
                         <Stack direction="row" flexWrap="wrap" useFlexGap
                                columnGap={1} rowGap={1.25}>
                             {/* In the page (S4ab): wherever it is open, not
-                                only in the desktop's shared view. */}
-                            {setsOffered && (
-                                <Button variant="outlined" size="small"
-                                        sx={{flex: {xs: "1 0 100%", sm: "none"}}}
-                                        onClick={() => setSetsOpen(true)}>
-                                    {i18n.t("score_open_sets")}
-                                </Button>
+                                only in the desktop's shared view. On both
+                                tabs, and before a tournament is loaded too:
+                                it says then what it needs. */}
+                            {held12 && (
+                                <Stack direction="row" alignItems="center"
+                                       spacing={1}
+                                       sx={{flex: {xs: "1 0 100%",
+                                                   sm: setsOffered ? "none"
+                                                       : "1 0 100%"}}}>
+                                    <Button variant="outlined" size="small"
+                                            disabled={!setsOffered}
+                                            aria-describedby={setsOffered
+                                                ? undefined
+                                                : "score-open-sets-note"}
+                                            sx={{whiteSpace: "nowrap",
+                                                 flex: {xs: setsOffered ? 1
+                                                            : "none",
+                                                        sm: "none"}}}
+                                            onClick={() => setSetsOpen(true)}>
+                                        {i18n.t("score_open_sets")}
+                                    </Button>
+                                    {!setsOffered && (
+                                        <Typography id="score-open-sets-note"
+                                                    variant="caption"
+                                                    color="text.secondary"
+                                                    sx={{lineHeight: 1.3}}>
+                                            {i18n.t("score_open_sets_needs")}
+                                        </Typography>
+                                    )}
+                                </Stack>
                             )}
                             <MatchField
                                 label={i18n.t("score_match")}

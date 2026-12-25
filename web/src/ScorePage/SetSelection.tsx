@@ -295,7 +295,7 @@ const SET_COLUMNS = [
     "score_sets_col_match",
 ];
 
-// The window's (board 1/2's "大会の試合を選ぶ"): the phase combo, the fetch
+// The window's (board 1/2's "トーナメントから試合を取得"): the phase combo, the fetch
 // button, "Show completed sets" (asked of start.gg: a change fetches again),
 // the table and its search, the progress and the status. OK / Enter / a double click loads the row
 // (chosenRow) and stops the fetch running; the station button opens the
