@@ -12,7 +12,7 @@ from ..Helpers import AutonaQtHelper
 from .. import AutonaWebOperations as WebOps
 from .Base import (
     ApiError, CONFLICT, INVALID_ARGUMENT, NOT_FOUND, NOT_READY, _heavy,
-    _json_body, _truthy, api_handler, api_v1, ok, validate_scoreboard,
+    _json_body, _truthy, api_handler, api_v1, ok, validate_edit_board,
     write_op)
 
 
@@ -40,17 +40,18 @@ def get_match_name_candidates():
     # What a board's editable combos offer: {"phase", "pool", "match"}, lists
     # in their order (ADR-005 S4w). `?board=1|2|3` (S4x): boards 1/2 add the
     # loaded tournament's pools and entrant rounds ahead of the terms, as
-    # their combos do; the crew board and no board are the terms alone.
+    # their combos do (11/12, their next match's boards, answer the same);
+    # the crew board and no board are the terms alone.
     # /match-names is the terms as they are, by key and with their
     # templates: the ladder of round names is not in it.
-    # Exactly "1", "2" or "3": int() takes " 1", "+1" and a full-width "１"
-    # as well (ADR-005 S4x review).
+    # Exactly the number: int() takes " 1", "+1" and a full-width "１" as
+    # well (ADR-005 S4x review).
     board = request.args.get("board")
     if board is not None:
-        if board not in ("1", "2", "3"):
+        if board not in ("1", "2", "3", "11", "12"):
             raise ApiError(
-                INVALID_ARGUMENT, "scoreboard must be 1, 2 or 3", 400)
-        board = validate_scoreboard(int(board))
+                INVALID_ARGUMENT, "scoreboard must be 1, 2, 3, 11 or 12", 400)
+        board = validate_edit_board(int(board))
     return ok(data=WebOps.get_match_name_candidates(board))
 
 

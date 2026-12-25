@@ -294,6 +294,13 @@ test("the desktop's bar stays in the window; discard restores the published inpu
         inside(publish, {x: 0, y: 0, width, height});
         await noSideScroll(page);
     }
+    // 反映 is the running match's: no bar where the next one is prepared.
+    await page.getByRole("tab", {name: "次の試合を準備"}).click();
+    await expect(tag).toHaveValue("");
+    await expect(apply).toHaveCount(0);
+    await expect(discard).toHaveCount(0);
+    await page.getByRole("tab", {name: "試合中"}).click();
+    await expect(score).toHaveValue("2");
     // BEST OF, not on the stream yet, has another frame than once it is.
     await expect(page.getByRole("button", {name: "BEST OF 5"}))
         .toHaveAttribute("aria-pressed", "true");
@@ -307,6 +314,77 @@ test("the desktop's bar stays in the window; discard restores the published inpu
     await setBestOf(0);
     await expect(discard).toBeDisabled();
     await expect(apply).toBeDisabled();
+});
+
+test("the next match is prepared while the running one goes on, then started", async ({page, context, request}) => {
+    const state = async () => (await (await request.get(
+        serverUrl("/api/v1/state"))).json()).data?.score ?? {};
+    const board = async () => {
+        const score = (await state())["1"];
+        return [score?.team?.["1"]?.player?.["1"]?.name ?? "",
+                score?.team?.["2"]?.player?.["1"]?.name ?? "",
+                Number(score?.team?.["1"]?.score ?? 0),
+                Number(score?.team?.["2"]?.score ?? 0)];
+    };
+    const reset = () => request.post(serverUrl("/api/v1/scoreboards/1:reset-all"),
+                                     {data: {confirm: true}});
+    expect((await reset()).ok()).toBe(true);
+    try {
+        const overlay = await context.newPage();
+        collectErrors(overlay, "overlay");
+        await keepLocal(overlay);
+        await overlay.goto(serverUrl("/layout/scoreboard_simple/index.html"));
+        await overlay.waitForFunction(
+            () => (window as any).tshSocket?.connected === true);
+
+        await page.goto(serverUrl("/web/scoreboard"));
+        const [prepare, live] = ["Prepare next match", "In match"].map(
+            (name) => page.getByRole("tab", {name}));
+        const [tag1, tag2] = [1, 2].map((team) => page.getByRole(
+            "combobox", {name: `${team}P player name`}));
+        const enter = async (first: string, second: string) => {
+            await tag1.fill(first);
+            await tag1.blur();
+            await tag2.fill(second);
+            await tag2.blur();
+        };
+        await live.click();
+        await enter("Now One", "Now Two");
+        await expect.poll(board).toEqual(["Now One", "Now Two", 0, 0]);
+
+        await prepare.click();
+        await expect(tag1).toHaveValue("");
+        await enter("Next One", "Next Two");
+
+        // The running match's score meanwhile; what is prepared stays.
+        await live.click();
+        await expect(tag1).toHaveValue("Now One");
+        await page.getByRole("button", {name: "Team 1 score +1", exact: true})
+            .click();
+        await expect.poll(board).toEqual(["Now One", "Now Two", 1, 0]);
+        await expect(overlay.locator(".p1.container .name")).toContainText("Now One");
+        expect(Object.keys(await state())).not.toContain("11");
+        await prepare.click();
+        await expect(tag1).toHaveValue("Next One");
+        await expect(tag2).toHaveValue("Next Two");
+
+        await page.getByRole("button", {name: "Start this match"}).click();
+        await expect(live).toHaveAttribute("aria-selected", "true");
+        await expect.poll(board).toEqual(["Next One", "Next Two", 0, 0]);
+        await expect(tag1).toHaveValue("Next One");
+        await expect(overlay.locator(".p1.container .name")).toContainText("Next One");
+        await prepare.click();
+        await expect(tag1).toHaveValue("");
+
+        // Nothing prepared: nothing starts, and it says so.
+        await page.getByRole("button", {name: "Start this match"}).click();
+        await expect(page.getByText("No next match is prepared.")).toBeVisible();
+        expect(await board()).toEqual(["Next One", "Next Two", 0, 0]);
+    } finally {
+        await reset();
+        await request.post(serverUrl("/api/v1/scoreboards/11:reset-all"),
+                           {data: {confirm: true}});
+    }
 });
 
 async function playersOnBoard2(request: APIRequestContext) {

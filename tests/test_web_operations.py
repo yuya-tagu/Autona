@@ -2512,7 +2512,7 @@ _NOT_200 = {
         "score_adjust", "score_set", "player_update", "player_load",
         "apply_changes", "stats_refresh", "load_set", "pull_stream",
         "player_clear", "player_swap", "reset_all", "discard_changes",
-        "get_scoreboard_follow", "follow", "stop_follow",
+        "get_scoreboard_follow", "follow", "stop_follow", "start_next",
         # ADR-005 S4z.
         "player_fields_update", "player_character_update",
         "match_update")},
@@ -2529,6 +2529,8 @@ _NOT_200 = {
     ("api_v1.load_set", 1): 409, ("api_v1.load_set", 2): 409,
     ("api_v1.pull_stream", 1): 409, ("api_v1.pull_stream", 2): 409,
     ("api_v1.follow", 1): 409, ("api_v1.follow", 2): 409,
+    # No match prepared: the walk edits boards 1 / 2 / 3 alone.
+    ("api_v1.start_next", 1): 409, ("api_v1.start_next", 2): 409,
     ("api_v1.tournament_phases_refresh", None): 409,
     ("api_v1.tournament_sets_refresh", None): 409,
     ("api_v1.tournament_stations_refresh", None): 409,

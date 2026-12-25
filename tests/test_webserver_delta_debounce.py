@@ -1251,6 +1251,15 @@ def test_a_follow_notice_goes_out_at_once_to_everyone(follows):
     assert follows.sent == [(0, FOLLOW, [{"board": 1}], {})]
 
 
+def test_the_board_a_next_match_is_prepared_on_is_told_by_its_number(
+        follows, notices):
+    _toldAt(notices, 0, "score.11")
+    WebServer.on_follow_change(11)
+    notices._fireUntil(None)
+    assert notices.sent == [_notice(0, 11, False),
+                            (0, FOLLOW, [{"board": 11}], {})]
+
+
 def test_a_flush_tells_each_board_once(follows):
     _followedAt(follows, 0, 2)
     WebServer.on_follow_change(1)

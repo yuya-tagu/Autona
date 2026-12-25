@@ -16,6 +16,7 @@ from loguru import logger
 from werkzeug.exceptions import ClientDisconnected, RequestEntityTooLarge
 
 from ..core.StateManager import StateManager
+from ..core.Actions import AutonaActions
 from ..core import HiveeUrl
 from ..core.CrewBattleService import CrewBattleService
 from ..core.SettingsManager import SettingsUnreadable
@@ -111,12 +112,24 @@ def payload_too_large(limit):
 
 
 # ── Validation / parsing helpers ─────────────────────────────────────────
+# The boards the next match of boards 1 / 2 is prepared on.
+_NEXT_BOARDS = tuple(AutonaActions.NEXT_BOARDS.values())
+
+
 def validate_scoreboard(n):
-    """Reads: scoreboard number must be 1, 2 or 3 (spec §2.12).
+    """What is published: scoreboard number must be 1, 2 or 3 (spec §2.12).
+    The boards a next match is prepared on (11 / 12) are not: 400 too, saying
+    where they are read.
 
     Pre-validating here prevents the most common downstream failure:
     GetScoreboard(n)=None followed by an AttributeError (spec §14.2).
     """
+    if n in _NEXT_BOARDS:
+        raise ApiError(
+            INVALID_ARGUMENT,
+            f"scoreboard {n} is a match being prepared, which is not "
+            "published: it does not support this operation (read it with "
+            f"GET /scoreboards/{n}/pending)", 400)
     if n not in (1, 2, 3):
         raise ApiError(INVALID_ARGUMENT, "scoreboard must be 1, 2 or 3", 400)
     return n
@@ -124,8 +137,8 @@ def validate_scoreboard(n):
 
 def require_board_12(n):
     """Board 1 (1v1) and 2 (team) only: what a crew board has no such thing
-    for (player cards, set loading, statistics, a score of its own: spec
-    §2.12). Rejected on board 3 rather than crashing.
+    for (spec §2.12), and a match being prepared neither (反映, statistics).
+    Rejected rather than crashing.
     """
     validate_scoreboard(n)
     if n == WebOps.CREW_BOARD:
@@ -135,6 +148,21 @@ def require_board_12(n):
             400,
         )
     return n
+
+
+def validate_edit_board(n):
+    """Edits: a scoreboard, or one a next match is prepared on (11 / 12)."""
+    if n not in (1, 2, 3) + _NEXT_BOARDS:
+        raise ApiError(
+            INVALID_ARGUMENT, "scoreboard must be 1, 2, 3, 11 or 12", 400)
+    return n
+
+
+def require_player_board(n):
+    """An edit, a set load or a follow of a board with player cards: 1 / 2,
+    or 11 / 12, where their next match is prepared. Rejected on board 3."""
+    validate_edit_board(n)
+    return n if n in _NEXT_BOARDS else require_board_12(n)
 
 
 def require_crew_board(n):

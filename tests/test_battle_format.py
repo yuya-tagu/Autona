@@ -10,7 +10,7 @@ replaced the sidebar's in ADR-005 S-final SF-5b-3; Window._ShowBattleFormat
 set the Qt segment until then, and the Qt SCORE's board until S4ac-3), so
 the same switch is reachable without the window:
 
-- ``GET /api/v1/battle-format``  ``{"format", "board"}`` (READ)
+- ``GET /api/v1/battle-format``  ``{"format", "board", "nextBoard"}`` (READ)
 - ``PUT /api/v1/battle-format``  ``{"format"}`` -> ``+ "changed"`` (WRITE)
 
 Through Flask's test client against the real route table, on both shells.
@@ -102,13 +102,13 @@ def _put(client, fmt):
 
 # ── the read ─────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("fmt,board", [
-    ("singles", 1), ("team", 2), ("crew", 3)])
-def test_the_read_is_the_format_in_force_and_its_board(
-        client, settings, fmt, board):
+@pytest.mark.parametrize("fmt,board,nextBoard", [
+    ("singles", 1, 11), ("team", 2, 12), ("crew", 3, None)])
+def test_the_read_is_the_format_in_force_and_its_boards(
+        client, settings, fmt, board, nextBoard):
     settings["scoreboard"]["battle_format"] = fmt
     data = _ok(client.get(URL))["data"]
-    assert data == {"format": fmt, "board": board}
+    assert data == {"format": fmt, "board": board, "nextBoard": nextBoard}
     # health's activeBoard, which hotkeys and controllers act on.
     assert _ok(client.get("/api/v1/health"))["data"]["activeBoard"] == board
 
@@ -118,7 +118,8 @@ def test_the_read_carries_the_legacy_team_mode(client, settings):
     window's resolver did (ResolveBattleFormat)."""
     del settings["scoreboard"]["battle_format"]
     settings["scoreboard"]["team_mode"] = True
-    assert _ok(client.get(URL))["data"] == {"format": "team", "board": 2}
+    assert _ok(client.get(URL))["data"] == {
+        "format": "team", "board": 2, "nextBoard": 12}
 
 
 # ── the switch ───────────────────────────────────────────────────────────
@@ -130,7 +131,8 @@ def test_the_switch_writes_the_settings_tells_and_answers(
     revision = StateManager.revision
     autonaApp.settle()
 
-    assert body["data"] == {"format": "team", "board": 2, "changed": True}
+    assert body["data"] == {"format": "team", "board": 2, "nextBoard": 12,
+                            "changed": True}
     # The state's revision once the switch is over: the result's layout it
     # may have published is in it.
     assert before <= body["revision"] == revision
@@ -138,7 +140,8 @@ def test_the_switch_writes_the_settings_tells_and_answers(
     assert ("scoreboard.team_mode", True) in settingWrites
     assert told == ["team"]
     assert AutonaActions.instance.ActiveBoard() == 2
-    assert _ok(client.get(URL))["data"] == {"format": "team", "board": 2}
+    assert _ok(client.get(URL))["data"] == {
+        "format": "team", "board": 2, "nextBoard": 12}
 
     # Crew mirrors team_mode as not-team, as the window's switch did.
     _put(client, "crew")
@@ -152,7 +155,7 @@ def test_the_format_in_force_writes_and_tells_nothing(
     body = _put(client, "singles")
     autonaApp.settle()
 
-    assert body["data"] == {"format": "singles", "board": 1,
+    assert body["data"] == {"format": "singles", "board": 1, "nextBoard": 11,
                             "changed": False}
     assert settingWrites == []
     assert told == []

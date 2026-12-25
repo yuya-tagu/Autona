@@ -62,7 +62,7 @@ Autona は格闘ゲーム大会の配信支援ツール。利用シーンは 2 �
 ```
 
 - **core**（`src/core/`）は Qt も `src/core` 外の `src` モジュールも import しない（`tests/test_core_qt_free.py` が pin）。Qt が要るものは `bootstrap_core()` から callable で注入する。
-- **シェル**は 2 つ: デスクトップ（`python main.py`。`bootstrap_core()` + `bootstrap_gui()`）とヘッドレス（`--headless`。`src/headless.py`。`bootstrap_core()` までで QCoreApplication の上で動く）。ボードの state は両シェルとも core が起動時に 3 つ作る。生成順の正本は `src/bootstrap.py`。
+- **シェル**は 2 つ: デスクトップ（`python main.py`。`bootstrap_core()` + `bootstrap_gui()`）とヘッドレス（`--headless`。`src/headless.py`。`bootstrap_core()` までで QCoreApplication の上で動く）。ボードの state は両シェルとも core が起動時に 3 つ + 次の試合の準備用 2 つ（11 / 12）を作る。生成順の正本は `src/bootstrap.py`。
 - デスクトップのウィンドウの中身は、AppShell（React）を表示する**共有ビュー 1 枚**。Qt Widgets のパネルは無く、新規の Qt パネルは足さない（ADR-005）。
 
 ### 2.1 デスクトップシェル
@@ -165,6 +165,7 @@ Autona は格闘ゲーム大会の配信支援ツール。利用シーンは 2 �
 | ルート | 内容 | 書き手（core） | 永続 |
 |-------|------|---------------|------|
 | `score.{1,2,3}` | スコアボード。1 = 1v1、2 = チーム、3 = クルーバトル | ボード 1 / 2: `AutonaActions`・`PlayerService`・`SetLoadService`。ボード 3: `CrewBattleService` | 起動時に破棄 |
+| `score.{11,12}` | 準備中の「次の試合」（11 = ボード 1、12 = ボード 2。クルーには無い）。**どの出力にも出ない**（§3.2.3 の R-Sync-11b） | ボード 1 / 2 と同じ。始めるのは `NextMatchService` | 保存しない |
 | `game` | 選択中のゲーム（`selected` で選ばれているかが分かる） | `GameAssetCatalog` | 起動時に破棄 |
 | `tournamentInfo` | 大会の情報・大会カラー・アイコン / バナーの版・`media` / `load` の進み具合・`url` | `TournamentInfoService`・`TournamentMediaService`・`TournamentService` | ○ |
 | `colors.{feature}` | 機能別カラーの上書き（明示設定がある feature だけ現れる） | `ColorService` | ○ |
@@ -185,7 +186,8 @@ score.{N}
 ├── team.{1|2}: teamName / score / color / logo / losers / player.{M}.{name, team(所属タグ), seed, country, state, id, city, character.{K}, ...}
 ├── best_of / match / phase / pool / top_n / set_id / station
 ├── teamsSwapped               スワップの正本（board1/2/3 共通。無ければ false）
-├── last_sets / history_sets / recent_sets / upset_factor   統計（held の exempt）
+├── last_sets / history_sets / recent_sets / upset_factor   統計（held の exempt。11 / 12 には無い）
+├── bracket_type               11 / 12 のみ。試合を始めるとき共有の score.bracket_type へ移る
 └── board 3 のみ: team.{T}.memberNum / activeMember / player.{M}.{name, stock}
 ```
 
@@ -243,6 +245,7 @@ AutonaActions / core のドメインサービス ──► StateManager.Set / Un
 | **R-Sync-9** | reconnect 時は必ず全量を取り直す。 |
 | **R-Sync-10** | adaptive debounce: delta が少ないほど短い窓（50 / 100 / 200 ms。大量なら `state_big_change` も通知）。**leading-edge flush**: 直近の flush から静かだったら最初の delta は即時送る。間隔と payload は外部契約（pin: `tests/test_webserver_delta_debounce.py`）。 |
 | **R-Sync-11** | **遅延反映（held）**: デスクトップでは `score.1` / `score.2` が `StateManager.HoldSubtree` で保留登録される（`AutonaActions.MakeBoards(panel=True)`）。設定 `general.apply_immediately`（既定 false）が true の間は登録を外し、ヘッドレスと同じく書いた時点で公開する。実行中の切り替え（`PATCH /settings/general` → `AutonaActions.FollowApplySetting`）はその場で効き、true にすると未反映の入力も公開される。以下は held の間の挙動。書き込みはライブ state に即適用される（`Get()` は常にライブ値）が、delta 配信・全量（`GetFullState` の既定）・`out/` からは除外され、SCORE ページの「反映」（`CommitHeld`）が 1 保存サイクルで一括公開する。ゲームのロードは自動コミットする。**exempt**（`HoldSubtree(prefix, exempt=[...])`）は即時公開: 統計キー `STATS_KEYS`（`last_sets` / `history_sets` / `recent_sets` / `upset_factor`）。画像生成は `GetFullState(include_pending=True)` でライブ値を描く。ボード 3・`score` 以外のサブツリー・ヘッドレスは held にならない。held 配下は「同値なら書かない」（`SetIfChanged`）。 |
+| **R-Sync-11b** | **次の試合の準備（公開しない）**: `score.11` / `score.12`（`AutonaActions.NEXT_BOARDS`）は両シェルで `StateManager.KeepUnpublished` に登録され、delta・全量（`include_pending=True` も）・`GetCommitted`・`out/`・`user_data/state.json` のどれにも現れない。held ではない（未反映にならず、「反映」・取り消し・`apply_immediately` は関係しない）。変化は `held_state_updated`（→ `scoreboard_pending`）だけで知らせる。編集・セットの読み込み・追従はボード 1 / 2 と同じ操作で、統計は取らない。`NextMatchService.Start`（`POST /scoreboards/{1,2}:start-next`）が準備した試合を本番のボードへ写し、本番の未反映ごと 1 保存サイクルで公開して、準備側を空にする（match バーと best of、配信台 / 配信の追従は残す）。統計とチームカラーは写さない（統計は空にして本番側で取り直す）。セットを読み込んでいない準備の開始では、本番の `set_id` も消える。 |
 | **R-Sync-12** | **値を運ばない通知**（state の外・未公開のものを React に知らせる合図）: `scoreboard_pending`・`scoreboard_follow`・`battle_format`・`games_changed`・`playerdb_changed`。読み手は通知の後に始めた GET（選手 DB の一覧は Socket.IO の `playerdb` 要求。`web/src/playerDb.ts`）の答えだけを使う。例外の `status`（アプリの実行中の仕事）は値を運ぶ。同じ送信の中の順は delta → pending → follow → battle_format → status → games_changed → playerdb_changed。詳細は [external-control-api.md](external-control-api.md) §4 と `.claude/rules/state-and-webserver.md`。 |
 
 #### 3.2.4 スレッドと lock の不変条件
@@ -344,7 +347,7 @@ Help & Settings から開く**メニューのページ**（サイドバーの項
 
 手順は §7.5。規約は次のとおり。
 
-- **ページを開いていなくても成立させる**: 起動時に要る state のシード・正規化・廃止キーの掃除はページではなく `src/core/StateSchema.py`（`SeedPanelState()` / `SeedBoard()`）に置く。`Window._SeedPanelState()` はその呼び出し口で、1 つの SaveBlock に束ねる。新しいボードの中身は `AutonaActions.SeedFreshBoard()` が書き、両シェルとも起動時に 3 つ作る（`AutonaActions.MakeBoards()`。起動 1 回だけ。生きているボードに `SeedBoard` を呼ばない）。
+- **ページを開いていなくても成立させる**: 起動時に要る state のシード・正規化・廃止キーの掃除はページではなく `src/core/StateSchema.py`（`SeedPanelState()` / `SeedBoard()`）に置く。`Window._SeedPanelState()` はその呼び出し口で、1 つの SaveBlock に束ねる。新しいボードの中身は `AutonaActions.SeedFreshBoard()` が書き、両シェルとも起動時に 1〜3 と 11 / 12 を作る（`AutonaActions.MakeBoards()`。起動 1 回だけ。生きているボードに `SeedBoard` を呼ばない）。
 - ページを消すときは、保存された `lastPanel` がその名前でも `RestorePanel` が `WEB_PANELS` に無い名前を既定（`setup`）に倒す（旧 `event` / `stream` を保存していた場合もここで `setup` で開く）。
 
 ### 4.2 React Web UI

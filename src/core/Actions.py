@@ -157,10 +157,18 @@ class AutonaActions:
     # Board 3 (crew) derives its team score by summing member stocks, so a
     # team-level nudge has no target there -- the crew widget has always
     # logged and ignored it, and so does this layer.
+    # These are the boards the outputs show.
     SCORE_BOARDS = (1, 2)
     CREW_BOARD = 3
+    # Board -> the board its next match is prepared on (NextMatchService).
+    # Never published (StateManager.KeepUnpublished): no 反映, no statistics.
+    # The crew board has none.
+    NEXT_BOARDS = MappingProxyType({1: 11, 2: 12})
+    # The boards with player cards and a team-level score, shown or being
+    # prepared: what the edits, the set loads and the follows take.
+    EDIT_BOARDS = SCORE_BOARDS + tuple(NEXT_BOARDS.values())
     # Every board a shell has (EnsureBoard).
-    BOARDS = SCORE_BOARDS + (CREW_BOARD,)
+    BOARDS = SCORE_BOARDS + (CREW_BOARD,) + tuple(NEXT_BOARDS.values())
 
     # A fresh board's team colours when the settings name none
     # (general.team_{t}_default_color; the settings page's defaults).
@@ -354,7 +362,7 @@ class AutonaActions:
     # ── a board's life ───────────────────────────────────────────────────
 
     def EnsureBoard(self, board, panel=False) -> bool:
-        """Make board `board` (1/2/3) ready to be used, once: its launch
+        """Make board `board` (one of BOARDS) ready to be used, once: its launch
         write (SeedFreshBoard), and with `panel` what the desktop's SCORE
         panel adds to a 1v1 / team board -- the display options brought
         back to the settings (StateSchema.PublishDisplayOptions), the
@@ -365,7 +373,7 @@ class AutonaActions:
         cycle. True if this call did it; False when the board was ready
         already, or there is no such board (nothing is written then).
 
-        Both shells make all three at launch, before anything else writes a
+        Both shells make all of them at launch, before anything else writes a
         board (MakeBoards, ADR-005 S4ac-1): the desktop with `panel`
         (bootstrap_gui()), the headless shell without
         (src/headless._SeedBoards): it holds nothing (it has no 反映 button),
@@ -406,6 +414,9 @@ class AutonaActions:
         try:
             panelBoard = panel and board in self.SCORE_BOARDS
             held = False
+            if board in self.NEXT_BOARDS.values():
+                # Before the seed, which must not be published either.
+                StateManager.KeepUnpublished(f"score.{board}")
             with StateManager.SaveBlock():
                 self.SeedFreshBoard(board)
                 if panelBoard:
@@ -590,7 +601,7 @@ class AutonaActions:
                 schema.SeedBoard(board)
                 CrewBattleService(board).SeedDefaults()
             return True
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"SeedFreshBoard: no board {board}")
             return False
         with StateManager.SaveBlock():
@@ -633,7 +644,7 @@ class AutonaActions:
         if team not in (1, 2):
             logger.warning(f"AdjustScore: ignoring team {team}")
             return None
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(
                 f"AdjustScore: board {board} has no team-level score "
                 "(crew scores are summed from member stocks); ignoring")
@@ -657,7 +668,7 @@ class AutonaActions:
         scoreboard for one broadcast.
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             # Crew "reset" means restoring every member's stocks, which is
             # widget-owned state (see the module docstring); the caller keeps
             # routing board 3 to the widget.
@@ -698,7 +709,7 @@ class AutonaActions:
         if team not in (1, 2):
             logger.warning(f"SetScore: ignoring team {team}")
             return None
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(
                 f"SetScore: board {board} has no team-level score "
                 "(crew scores are summed from member stocks); ignoring")
@@ -720,7 +731,7 @@ class AutonaActions:
         preset color index into one any more.
 
         `board` is not validated (unlike `AdjustScore` / `ResetScore`'s
-        `SCORE_BOARDS` check): this, `SetTeamName` and `SetMatchField` are
+        `EDIT_BOARDS` check): this, `SetTeamName` and `SetMatchField` are
         the entry points a crew (board 3) uses too. The callers are the crew
         board's color button, a fresh board's seed (SeedFreshBoard), v1's
         crew team color and the Web's legacy team_color (route and event).
@@ -844,7 +855,7 @@ class AutonaActions:
         over with the name.
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(
                 f"SwapTeams: board {board} is not a score board; the crew "
                 "board swaps its own members")
@@ -891,7 +902,7 @@ class AutonaActions:
         if team not in (1, 2):
             logger.warning(f"SwapPlayers: ignoring team {team}")
             return False
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"SwapPlayers: board {board} is not a score board")
             return False
         if first < 1 or second < 1 or first == second:
@@ -1021,7 +1032,7 @@ class AutonaActions:
         takes its team's " [L]" with it (`SetTeamLosers`).
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"ClearScore: board {board} is not a score board")
             return False
         with StateManager.SaveBlock():
@@ -1043,7 +1054,7 @@ class AutonaActions:
         (`SetBestOf`), and `ClearBoard` does in its block.
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"ResetMatch: board {board} is not a score board")
             return False
         with StateManager.SaveBlock():
@@ -1071,7 +1082,7 @@ class AutonaActions:
         board is one per player card (the roster is trimmed to the cards).
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"ClearPlayers: board {board} is not a score board")
             return False
         seedsChanged = False
@@ -1120,7 +1131,7 @@ class AutonaActions:
         operations in its own order (ADR-005 S2 decision 3).
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"ClearBoard: board {board} is not a score board")
             return False
         with StateManager.SaveBlock():
@@ -1198,7 +1209,7 @@ class AutonaActions:
         the live state the value already).
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"SetRoster: board {board} is not a score board")
             return False
         with StateManager.SaveBlock():
@@ -1228,7 +1239,10 @@ class AutonaActions:
                 # (StateManager.Recording): elsewhere 反映 publishes every
                 # pending key, so such a write would only add one -- the
                 # writes outside a load are those before 2026-11-12.
-                decide = StateManager.Recording()
+                # Not on a board that is never published either: it has no
+                # published value to put right.
+                decide = StateManager.Recording() \
+                    and not StateManager.IsUnpublished(f"score.{board}")
 
                 # The count published, read before anything is written.
                 shown = max(self._Contiguous(self._PublishedRoster(
@@ -1360,7 +1374,7 @@ class AutonaActions:
         headless until ADR-005 S4x; it is one memory, in both shells, now.
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             return False
         with StateManager.SaveBlock():
             with StateManager.lock:
@@ -1378,7 +1392,7 @@ class AutonaActions:
         (SetPlayersPerTeam), as the board's spinbox kept it. True if it
         applied (boards 1/2)."""
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             return False
         with StateManager.SaveBlock():
             with StateManager.lock:
@@ -1400,10 +1414,10 @@ class AutonaActions:
             self.MAX_CHARACTERS_PER_PLAYER))
 
     def ApplyGameRoster(self, replaced=None) -> list:
-        """A game was loaded: every 1v1 / team board that has a roster goes
-        to the game's players-per-team (`game.defaults`) and the default
-        characters per player, in one save cycle. Returns the boards it
-        applied to.
+        """A game was loaded: every 1v1 / team board that has a roster (the
+        ones a next match is prepared on too) goes to the game's
+        players-per-team (`game.defaults`) and the default characters per
+        player, in one save cycle. Returns the boards it applied to.
 
         `replaced`: the game that load replaced -- the `replaced` of the
         snapshot the load itself returned (GameAssetSnapshot), which the
@@ -1433,7 +1447,7 @@ class AutonaActions:
         forget = bool(replaced)
         applied = []
         with StateManager.SaveBlock():
-            for board in self.SCORE_BOARDS:
+            for board in self.EDIT_BOARDS:
                 if not isinstance(StateManager.Get(
                         f"score.{board}.team.1.player"), dict):
                     continue
@@ -1780,11 +1794,11 @@ class AutonaActions:
         setValue() clamped it; a value that is not a number at all is
         refused with a warning rather than read as 0, which would clear the
         set length (the rule SetLoadService applies to a set's numbers).
-        Boards 1/2 only: the crew board's set length is its own
+        Not the crew board: its set length is its own
         (CrewBattleService.SetBestOf).
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(f"SetBestOf: board {board} is not a score board")
             return False
         try:
@@ -1810,7 +1824,7 @@ class AutonaActions:
         (ADR-005 S4ac-4).
         """
         board = self._asInt(board, 0)
-        if board not in self.SCORE_BOARDS:
+        if board not in self.EDIT_BOARDS:
             logger.debug(
                 f"RepublishBestOf: board {board} is not a score board")
             return False
@@ -1831,7 +1845,7 @@ class AutonaActions:
         S4ac-1)."""
         applied = []
         with StateManager.SaveBlock():
-            for board in self.SCORE_BOARDS:
+            for board in self.EDIT_BOARDS:
                 if StateManager.Get(f"score.{board}.best_of", None) is None:
                     continue
                 self.RepublishBestOf(board)

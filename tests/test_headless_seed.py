@@ -633,10 +633,12 @@ def test_boards_made_without_a_panel_never_follow(
         noBoards, applySetting, heldTold):
     actions = AutonaActions.instance
     actions.MakeBoards()
+    # The preparation boards' own seed: told, never published.
+    heldTold.clear()
     for value in (True, False):
         applySetting(value)
         assert actions.FollowApplySetting() is False
-    assert not any(_held(n) or actions.CanHold(n) for n in (1, 2, 3))
+    assert not any(_held(n) or actions.CanHold(n) for n in actions.BOARDS)
     assert heldTold == []
 
 
@@ -721,7 +723,7 @@ def test_the_desktop_board_host_is_the_headless_one(noBoards):
 
 def test_the_desktop_launch_makes_every_board_and_holds_1_and_2(autonaApp):
     """What bootstrap_gui() left, recorded by the harness before it dropped
-    the boards (tests/conftest.py): all three made, boards 1 / 2 behind
+    the boards (tests/conftest.py): every one made, boards 1 / 2 behind
     their 反映 button and the crew board not, nothing pending -- their launch
     write is what was published, whole. Until S4ac-1 the bootstrap only
     reset the score subtree, and a board was made and held as the window
@@ -732,9 +734,13 @@ def test_the_desktop_launch_makes_every_board_and_holds_1_and_2(autonaApp):
     assert launch["held"] == ["score.1", "score.2"]
     assert launch["pending"] == [False, False, False]
     assert launch["heldKeys"] == {}
-    assert _same(launch["published"], launch["live"])
+    # The boards a next match is prepared on are made too, and not published.
     published = launch["published"]
     assert set(published) == {"1", "2", "3"}
+    assert _same(published, {n: launch["live"][n] for n in published})
+    assert set(launch["live"]) == {"1", "2", "3", "11", "12"}
+    for number in ("11", "12"):
+        assert _same(launch["live"][number], launch["live"]["1"])
     for number in ("1", "2"):
         for team in ("1", "2"):
             assert published[number]["team"][team]["color"]

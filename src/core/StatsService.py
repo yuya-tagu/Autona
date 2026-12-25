@@ -70,6 +70,11 @@ publishes as soon as it lands, because no operator would think to press
 own: what it writes joins the caller's cycle, or is a cycle of its own, as
 the Qt triggers' writes were.
 
+A board that is never published (the next match being prepared:
+StateManager.KeepUnpublished) has no statistics: nothing shows them, and
+start.gg is not asked. Refresh, TeamsChanged and UpdateUpsetFactor do nothing
+there; the board that shows the match asks once it starts (NextMatchService).
+
 Import side effects: none (pitfalls #1). Instances are cheap and
 stateless (``StatsService(n)``); the request numbers and the queued team
 refreshes are the class's.
@@ -146,6 +151,9 @@ class StatsService:
     def prefix(self) -> str:
         return f"score.{self.scoreboardNumber}"
 
+    def _HasStatistics(self) -> bool:
+        return not StateManager.IsUnpublished(self.prefix)
+
     def PlayersPerTeam(self) -> int:
         """How many players each team of the board has: team 1's player
         slots in the state, the default roster size when it has none."""
@@ -183,6 +191,8 @@ class StatsService:
     def Refresh(self, kind, team=None):
         """Fetch / recalculate one statistic of this board now (`team`: 1 or
         2, for the per-player ones)."""
+        if not self._HasStatistics():
+            return
         if kind == self.RECENT_SETS:
             self._RefreshRecentSets()
         elif kind == self.LAST_SETS:
@@ -244,6 +254,8 @@ class StatsService:
         A Later that raises takes the board's queue back (logged, not
         raised: the operation is done): a queue left behind would swallow
         every later TeamsChanged of the board."""
+        if not self._HasStatistics():
+            return
         board = self.scoreboardNumber
         with StatsService._queueLock:
             queued = StatsService._queuedTeams.get(board)
@@ -528,6 +540,8 @@ class StatsService:
         Fully local: the seeds are already in the state, so this is the one
         statistic with no fetch behind it.
         """
+        if not self._HasStatistics():
+            return
         key = f"{self.prefix}.upset_factor"
         if not self.IsSingles():
             StateManager.SetIfChanged(key, 0)

@@ -7,22 +7,24 @@ from ..core.StateManager import StateManager
 from ..core.Actions import AutonaActions
 from ..core import StateSchema as schema
 from ..core.CrewBattleService import CrewBattleService
+from ..core.NextMatchService import NextMatchService
 from ..AutonaTournamentDataProvider import AutonaTournamentDataProvider
 from .. import AutonaWebOperations as WebOps
 from .Base import (
-    ApiError, INVALID_ARGUMENT, NOT_READY, _COLOR_RE, _color_rrggbb,
+    ApiError, CONFLICT, INVALID_ARGUMENT, NOT_READY, _COLOR_RE, _color_rrggbb,
     _crew_member, _idem, _is_follow_value, _is_index, _json_body,
     _require_confirm, _require_int, _truthy, _validate_team, api_handler,
-    api_v1, current_revision, ok, require_board_12, validate_scoreboard,
-    write_op)
+    api_v1, current_revision, ok, require_board_12, require_player_board,
+    validate_edit_board, validate_scoreboard, write_op)
 
 
 @api_v1.route("/battle-format")
 @api_handler
 def get_battle_format():
-    # {"format": "singles" | "team" | "crew", "board": 1 | 2 | 3}: the format
-    # in force and the board it shows, health's activeBoard (ADR-005 S4x).
-    # A setting, not the state: no revision.
+    # {"format": "singles" | "team" | "crew", "board": 1 | 2 | 3,
+    # "nextBoard": 11 | 12 | null}: the format in force, the board it shows
+    # (health's activeBoard; ADR-005 S4x) and the board its next match is
+    # prepared on. A setting, not the state: no revision.
     return ok(data=WebOps.get_battle_format())
 
 
@@ -79,8 +81,9 @@ def get_scoreboard_pending(n):
     # do now. The
     # Socket.IO `scoreboard_pending` tells when to read this again. Guarded,
     # not READ (WebAccess): edits the operator has not published are not for
-    # whoever can reach the port.
-    validate_scoreboard(n)
+    # whoever can reach the port. The only read of a next match being prepared
+    # (boards 11 / 12): never published, so held, canHold and dirty are false.
+    validate_edit_board(n)
     held, canHold, dirty, live, swapped, revision = WebOps.get_pending(n)
     board = _board_data(live)
     board["swapped"] = swapped
@@ -102,7 +105,7 @@ def get_scoreboard_follow(n):
     # down without one, and `setId` goes with the board's own writes (GET
     # /scoreboards/{n}/pending's notice). READ, as the legacy
     # /scoreboard{n}-get-set is.
-    require_board_12(n)
+    require_player_board(n)
     return ok(data=WebOps.get_follow(n), revision=current_revision())
 
 
@@ -131,7 +134,7 @@ def get_scoreboard_post(n):
 @api_v1.route("/scoreboards/<int:n>/teams/<int:t>/score:adjust", methods=["POST"])
 @write_op("score.adjust")
 def score_adjust(n, t):
-    require_board_12(n)
+    require_player_board(n)
     _validate_team(t)
     body = _json_body()
     if "delta" not in body:
@@ -178,7 +181,7 @@ def score_adjust(n, t):
 @api_v1.route("/scoreboards/<int:n>/score:reset", methods=["POST"])
 @write_op("score.reset")
 def score_reset(n):
-    validate_scoreboard(n)
+    validate_edit_board(n)
     # Boards 1/2: AutonaActions.ResetScore, applied synchronously. While the
     # board is held it is not published: the revision below is the last
     # published one and does not move until 反映 -- same as score:adjust above.
@@ -208,7 +211,7 @@ def stats_refresh(n):
 def swap_teams(n):
     # All three boards. On board 3 the crews' colours cross over with them
     # (CrewBattleService.SwapTeams, the board's own swap): spec §6.3.
-    validate_scoreboard(n)
+    validate_edit_board(n)
     WebOps.swap_teams(n)
     return ok(revision=current_revision())
 
@@ -221,10 +224,28 @@ def apply_changes(n):
     return ok(revision=current_revision())
 
 
+@api_v1.route("/scoreboards/<int:n>:start-next", methods=["POST"])
+@write_op("start-next")
+def start_next(n):
+    # The match prepared on board 11 / 12 on board 1 / 2, published at once
+    # with the board's edits not applied yet, and the preparation board
+    # emptied for the next one (NextMatchService): one save cycle, so the
+    # revision is accurate. Nothing is written when it is refused: while the
+    # prepared set is still being fetched, and with nothing prepared -- a
+    # second press.
+    require_board_12(n)
+    refusal = WebOps.start_next(n)
+    if refusal == NextMatchService.LOADING:
+        raise ApiError(NOT_READY, "the prepared set is still loading", 409)
+    if refusal is not None:
+        raise ApiError(CONFLICT, "no match is prepared", 409)
+    return ok(revision=current_revision())
+
+
 @api_v1.route("/scoreboards/<int:n>/teams/<int:t>/color", methods=["POST"])
 @write_op("team.color")
 def team_color(n, t):
-    validate_scoreboard(n)
+    validate_edit_board(n)
     _validate_team(t)
     body = _json_body()
     color = body.get("color")
@@ -285,7 +306,7 @@ def _crew_set_fields(body):
 @api_v1.route("/scoreboards/<int:n>/set", methods=["PATCH"])
 @write_op("set.update", log_redact=("teamName",))
 def set_update(n):
-    validate_scoreboard(n)
+    validate_edit_board(n)
     body = _json_body()
     if n == WebOps.CREW_BOARD:
         WebOps.crew_update_set(_crew_set_fields(body))
@@ -366,7 +387,7 @@ def match_update(n):
     # touched here. Checked as the crew board's PATCH set is: an empty body,
     # an unknown key or a value of another type is 400, nothing written.
     # While the board is held the revision is the last published one.
-    require_board_12(n)
+    require_player_board(n)
     body = _json_body()
     if not body:
         raise ApiError(INVALID_ARGUMENT, "nothing to set", 400)
@@ -388,7 +409,7 @@ def match_update(n):
 @api_v1.route("/scoreboards/<int:n>/score:set", methods=["POST"])
 @write_op("score.set")
 def score_set(n):
-    require_board_12(n)
+    require_player_board(n)
     body = _json_body()
     for key in ("team1", "team2"):
         if key not in body:
@@ -519,7 +540,7 @@ def display_options_update():
 def clear(n):
     # Board 3: the reset of :reset-match, one member a crew, every row emptied
     # (the crews' names and colours stay).
-    validate_scoreboard(n)
+    validate_edit_board(n)
     _require_confirm(_json_body())
     WebOps.clear_all(n)
     return ok(revision=current_revision())
@@ -540,7 +561,7 @@ def reset_all(n):
     # The desktop's すべての入力値をリセット (AutonaActions.ClearBoard, ADR-005
     # S4u). Not :clear, which puts the counts back to one and keeps the team
     # names: this empties the team names too and leaves the counts.
-    require_board_12(n)
+    require_player_board(n)
     _require_confirm(_json_body())
     WebOps.reset_all(n)
     return ok(revision=current_revision())
@@ -550,7 +571,7 @@ def reset_all(n):
 @write_op("reset-players")
 def reset_players(n):
     # Board 3: every member row emptied, the count stays (ClearCrew).
-    validate_scoreboard(n)
+    validate_edit_board(n)
     _require_confirm(_json_body())
     WebOps.reset_players(n)
     return ok(revision=current_revision())
@@ -560,7 +581,7 @@ def reset_players(n):
 @write_op("reset-match")
 def reset_match(n):
     # Board 3: full stocks and nobody playing, the match bar and the best of.
-    validate_scoreboard(n)
+    validate_edit_board(n)
     _require_confirm(_json_body())
     WebOps.reset_match(n)
     return ok(revision=current_revision())
@@ -570,7 +591,7 @@ def reset_match(n):
 @api_v1.route("/scoreboards/<int:n>:load-set", methods=["POST"])
 @write_op("load-set")
 def load_set(n):
-    require_board_12(n)
+    require_player_board(n)
     body = _json_body()
     set_id = body.get("setId")
     if set_id is None:
@@ -591,7 +612,7 @@ def pull_stream(n):
     # The streamer's channel's next set, followed (ADR-005 S3e-7 論点 3:
     # it did nothing). Without a tournament or a channel there is nothing
     # to follow -- NOT_READY here, where the legacy route answers "OK".
-    require_board_12(n)
+    require_player_board(n)
     if AutonaTournamentDataProvider.instance.GetProvider() is None:
         raise ApiError(NOT_READY, "no tournament loaded", 409)
     if WebOps.stream_channel() is None:
@@ -611,7 +632,7 @@ def follow(n):
     # board as it is. It is not checked against the list: the board follows
     # what it is told, as :pull-stream follows the setting's channel. With no
     # tournament there is nothing to follow.
-    require_board_12(n)
+    require_player_board(n)
     body = _json_body()
     kind = body.get("type")
     if kind not in ("station", "stream"):
@@ -639,6 +660,6 @@ def follow(n):
 def stop_follow(n):
     # The board's timer row's cancel button (ADR-005 S4v): the poll stopped,
     # the station and the followed set forgotten. What the board shows stays.
-    require_board_12(n)
+    require_player_board(n)
     WebOps.stop_follow(n)
     return ok(revision=current_revision())
