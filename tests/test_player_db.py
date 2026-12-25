@@ -706,8 +706,9 @@ def _record_io(monkeypatch):
         return real_fsync(fd)
 
     def replace(src, dst):
+        # Once it went through: a locked file (Windows) is tried again.
+        real_replace(src, dst)
         events.append("replace")
-        return real_replace(src, dst)
 
     monkeypatch.setattr(player_db_module.os, "fsync", fsync)
     monkeypatch.setattr(player_db_module.os, "replace", replace)

@@ -2542,8 +2542,9 @@ def test_a_review_is_fsynced_before_the_replace(fake, work, tmp_path,
         return realFsync(fd)
 
     def replace(src, dst):
+        # Once it went through: a locked file (Windows) is tried again.
+        realReplace(src, dst)
         events.append("replace")
-        return realReplace(src, dst)
 
     monkeypatch.setattr(archive.os, "fsync", fsync)
     monkeypatch.setattr(archive.os, "replace", replace)

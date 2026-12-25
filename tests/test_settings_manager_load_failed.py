@@ -711,8 +711,9 @@ def test_the_saved_file_is_on_disk_before_it_replaces_settings_json(
         fsync(fd)
 
     def recordedReplace(src, dst):
-        order.append("replace")
+        # Once it went through: a locked file (Windows) is tried again.
         replace(src, dst)
+        order.append("replace")
 
     monkeypatch.setattr(os, "fsync", recordedFsync)
     monkeypatch.setattr(os, "replace", recordedReplace)
