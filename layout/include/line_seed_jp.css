@@ -1,0 +1,9 @@
+/* LINE Seed JP Bold from Autona's own files: the overlay shows without
+   waiting for the internet. For a page that uses the font at weight 700
+   and lighter only; there is no ExtraBold (800) here. */
+@font-face {
+  font-family: "LINE Seed JP";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../../assets/font/LINESeedJP/LINESeedJP-Bold.ttf") format("truetype");
+}

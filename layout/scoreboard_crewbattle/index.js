@@ -88,12 +88,11 @@ LoadEverything().then(() => {
     }
   };
 
-  // Re-fit whenever a name's natural width changes — crucially when a web-font
-  // glyph finishes loading AFTER the text was first measured (Google Fonts
-  // lazy-loads Japanese subsets). Without this, the first (synchronous)
-  // measurement runs against the fallback font and long names clip instead of
-  // squeezing once the real glyphs arrive. scaleX doesn't change layout size,
-  // so this never loops.
+  // Re-fit whenever a name's natural width changes — crucially when the font
+  // finishes loading AFTER the text was first measured. Without this, the first
+  // (synchronous) measurement runs against the fallback font and long names
+  // clip instead of squeezing once the real glyphs arrive. scaleX doesn't
+  // change layout size, so this never loops.
   const fitObserver = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const container = entry.target.parentElement;
