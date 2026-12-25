@@ -2364,6 +2364,78 @@ def test_automatic_out_is_in_the_review_and_export_without_a_scan_click(
     assert len(reads) == 2
 
 
+def test_timer_validation_precedes_commentary_review_and_export(
+        service, work, tmp_path, monkeypatch):
+    from tests.test_archive_timer import _cache
+
+    video = tmp_path / "local.mp4"
+    video.write_bytes(b"video")
+    job = service.Create(str(video))["id"]
+    assert _ended(service, job)["state"] == "done"
+    folder = work / job / "out"
+    # Worker reports games at 130..710 and 790..1370. Only the second
+    # contains a running game clock. Leave the first set number unused.
+    _cache(folder / ".cache", [None] * 450 + list(range(420, 320, -2))
+           + [None] * 185, source=str(video))
+    reads = []
+
+    def excerpt(path, start, seconds, stopped):
+        assert not service._lock._is_owned()
+        reads.append(start)
+
+    monkeypatch.setattr(worker, "CommentaryAudio", excerpt)
+    service.Reanalyze(job, RESULTS)
+    done = _ended(service, job)
+    assert (done["state"], done["sets"], done["needs_review"]) == ("done", 1, 1)
+    assert reads == [1000]
+    sets = service.Job(job)[1]
+    assert sets["games"] == [[900, 1000]]
+    assert sets["sets"][0]["no"] == 2
+    assert len(sets["games_ocr"]) == 1
+    assert json.loads((folder / "sets.json").read_text(encoding="utf-8")) == sets
+    service.SaveReview(job, {"sets": {"2": {"confirmed": True, "end": 1012}}})
+    service.StartExport(job)
+    assert _export_ended(service, job)["state"] == "done"
+    request = json.loads((work / job / "export_request.json").read_text(encoding="utf-8"))
+    assert [(s["no"], s["start"], s["end"], s["game_starts"])
+            for s in request["sets"]] == [(2, 890, 1012, [900])]
+    assert reads == [1000]
+
+
+def test_camera_only_is_a_valid_empty_result_and_cancel_never_commits(service, work):
+    from tests.test_archive_timer import _cache
+
+    out = _sets(work, DONE_ID, source="local.mp4", duration=60, games=[[0, 60]],
+                sets=[{"no": 1, "start": 0, "end": 60, "game_spans": [[0, 60]]}])
+    _cache(out / ".cache", [None] * 30, source="local.mp4")
+    original = (out / "sets.json").read_bytes()
+    run = archive._Run({"id": DONE_ID}, str(out.parent), str(work))
+    run.cancelRequested = True
+    service._CheckGameClock(run)
+    assert (out / "sets.json").read_bytes() == original
+    assert run.timerCounts is None
+    run.cancelRequested = False
+    service._CheckGameClock(run)
+    assert run.timerCounts == {"sets": 0, "needs_review": 0}
+    assert "タイマー" in run.warnings[-1]
+    assert service.Job(DONE_ID)[1]["sets"] == []
+
+
+def test_bad_timer_cache_keeps_original_worker_output(service, work, tmp_path):
+    video = tmp_path / "local.mp4"
+    video.write_bytes(b"video")
+    job = service.Create(str(video))["id"]
+    assert _ended(service, job)["state"] == "done"
+    cache = work / job / "out" / ".cache"
+    cache.mkdir()
+    (cache / "meta.json").write_bytes(b"broken")
+    service.Reanalyze(job, RESULTS)
+    done = _ended(service, job)
+    assert done["state"] == "done" and done["sets"] == 2
+    assert "タイマーの確認に失敗" in done["warnings"][-1]
+    assert len(service.Job(job)[1]["sets"]) == 2
+
+
 def test_missing_voice_model_leaves_the_analysis_usable(service, work, monkeypatch):
     monkeypatch.setattr(worker, "CommentaryAudio", lambda *args: bytes(1024))
 

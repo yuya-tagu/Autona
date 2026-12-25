@@ -251,7 +251,7 @@ from urllib.parse import urlsplit
 from loguru import logger
 
 from . import (ArchiveChapters, ArchiveCommentary, ArchiveReview, ArchiveTemplates,
-               ArchiveThumbnails, ArchiveWorker, ImageImport)
+               ArchiveThumbnails, ArchiveTimer, ArchiveWorker, ImageImport)
 from . import PluginTypes as T
 from .GameAssetCatalog import GameAssetCatalog
 from .PluginJobs import PluginJobs
@@ -768,6 +768,7 @@ class _Run:
         self.jobDir = jobDir
         self.workDir = workDir
         self.kind = kind
+        self.timerCounts = None
         # The runner's RunHandle once started.
         self.handle = None
         self.progress = None
@@ -2966,10 +2967,46 @@ class ArchiveJobService:
         tail = "".join(lines).strip()
         return tail[-FAILURE_TAIL_CHARS:]
 
+    def _CheckGameClock(self, run):
+        """Validate candidates once, before automatic OUT, while the job
+        still owns the heavy lane. Both editors and export read this file."""
+        sets = self._ReadSets(run.jobDir)
+        if not sets or not sets.get("games") or sets.get("format") != 1:
+            return
+        out = os.path.join(run.jobDir, OUT_DIR)
+        cache = os.path.join(out, CACHE_DIR)
+        if not os.path.isdir(cache):
+            # External workers need not produce the vodsplit cache.
+            return
+        for name in ("meta.json", "p1.npy"):
+            expected = os.path.join(os.path.realpath(run.jobDir), OUT_DIR, CACHE_DIR, name)
+            if os.path.realpath(os.path.join(cache, name)) != expected:
+                raise ValueError("redirected frame cache")
+
+        def stopped():
+            return run.cancelRequested or self._stopping
+
+        detected = ArchiveTimer.Detect(cache, sets, stopped)
+        if detected is None or stopped():
+            return
+        updated = ArchiveTimer.Apply(sets, detected)
+        if updated == sets or stopped():
+            return
+        self._WriteFile(out, SETS_FILE, updated)
+        rows = updated["sets"]
+        run.timerCounts = dict(sets=len(rows),
+                               needs_review=sum(bool(row.get("needs_review")) for row in rows))
+        if not rows:
+            with self._lock:
+                if len(run.warnings) < WARNING_LINES:
+                    run.warnings.append("右上のタイマーが進む試合を検出できませんでした。")
+        logger.info(f"Archive: job {run.record['id']}: clock check: "
+                    f"{len(sets['games'])} candidates -> {len(updated['games'])} games")
+
     def _CommentaryOut(self, run):
         """Seed the review while this analysis still owns the heavy lane.
 
-        Keep the worker's ranges as the base for reset and reanalysis.
+        Keep the clock-checked ranges as the base for reset and reanalysis.
         The same review then drives both clients, chapters and exports.
         No user save can race this pass while the job is analysing.
         """
@@ -3006,10 +3043,22 @@ class ArchiveJobService:
         logger.info(f"Archive: job {jobId}: adjusted OUT for {len(changes)} sets")
 
     def _FinishAnalysis(self, run, outcome):
-        """Run the optional audio pass before releasing the heavy lane."""
+        """Validate game intervals, then adjust OUT before releasing the lane."""
         state, error = self._EndState(run, outcome)
         if state != "done" or run.kind != ANALYSIS or run.cancelRequested:
             return state, error
+        try:
+            self._CheckGameClock(run)
+        except Exception as exc:
+            # A corrupt or incompatible cache must not damage the worker's
+            # output. A valid clock check with zero games is a real result.
+            logger.warning(f"Archive: job {run.record['id']}: "
+                           f"clock check unavailable ({type(exc).__name__})")
+            with self._lock:
+                if len(run.warnings) < WARNING_LINES:
+                    run.warnings.append("タイマーの確認に失敗したため、解析元のゲーム区間を使います。")
+        if run.cancelRequested:
+            return "cancelled", None
         try:
             self._CommentaryOut(run)
         except Exception as exc:
@@ -3050,6 +3099,8 @@ class ArchiveJobService:
                     if run.kind == EXPORT:
                         end.update(clips=_Count(final.get("clips")),
                                    skipped=_Count(final.get("skipped")))
+                    elif run.timerCounts is not None:
+                        end.update(run.timerCounts)
                     else:
                         end.update(sets=_Count(final.get("sets")),
                                    needs_review=_Count(
