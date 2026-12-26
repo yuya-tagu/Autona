@@ -472,7 +472,7 @@ EXPECTED_EXTRA = {
     "before_request_funcs": {"None": ["guard_request", "log_request"]},
     "after_request_funcs": {
         "None": ["cors_after_request", "frame_ancestors", "log_response",
-                 "shell_redirect"]},
+                 "own_process", "shell_redirect"]},
 }
 
 _DUMP_SCRIPT = r'''

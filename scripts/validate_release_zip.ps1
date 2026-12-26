@@ -263,6 +263,7 @@ try {
                 "Autona/layout/designer_runtime/runtime.js",
                 "Autona/layout/designer_runtime/runtime.css",
                 "Autona/layout/include/autona.js",
+                "Autona/layout/include/preview_guard.js",
                 "Autona/layout/include/overlay_contract.json",
                 "Autona/layout/include/kit/AGENTS.md.tmpl",
                 "Autona/layout/include/kit/CLAUDE.md.tmpl",

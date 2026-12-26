@@ -119,6 +119,21 @@ export function parseLayoutMessage(data: unknown): LayoutMessage | null {
     };
 }
 
+// What layout/include/preview_guard.js posts, or null for anything else:
+// exactly {type: "autona:alive", leaving}.
+export function parseAliveMessage(data: unknown): {leaving: boolean} | null {
+    if (typeof data !== "object" || data === null || Array.isArray(data)
+            || Object.getPrototypeOf(data) !== Object.prototype) {
+        return null;
+    }
+    const record = data as Record<string, unknown>;
+    if (Object.keys(record).length !== 2 || record.type !== "autona:alive"
+            || typeof record.leaving !== "boolean") {
+        return null;
+    }
+    return {leaving: record.leaving};
+}
+
 // What autona.js posts once a frame drew a render (ADR-008 D7 R2), or null
 // for anything else: exactly {type: "autona:rendered", contract: 2, serial,
 // ok}.
@@ -333,7 +348,9 @@ export function aiReport(design: LayoutEntry, report: LayoutReport,
 
 // The errors a shown layout told, or that it did not say it is ready, or that
 // it is ready with none; nothing for a layout that says nothing.
-export function LayoutCheckPanel({design, report, notReady, drawing = false}: {
+export function LayoutCheckPanel({
+    design, report, notReady, drawing = false, framed = true,
+}: {
     design: LayoutEntry;
     report: LayoutReport;
     // Expected to use autona.js and not ready within READY_TIMEOUT_MS.
@@ -341,12 +358,18 @@ export function LayoutCheckPanel({design, report, notReady, drawing = false}: {
     // A template's render posted and not said drawn yet: no "no errors"
     // before it is (ADR-008 D7 R2).
     drawing?: boolean;
+    // The live preview is up: one taken out is neither drawing nor fine.
+    framed?: boolean;
 }) {
     const hasErrors = report.errors.length > 0;
     const warnings = design.warnings ?? [];
     const template = isTemplate(design);
     const words = template ? "_template" : "";
-    if (!hasErrors && !notReady && warnings.length === 0 && drawing) {
+    const quiet = !hasErrors && !notReady && warnings.length === 0;
+    if (quiet && !framed) {
+        return null;
+    }
+    if (quiet && drawing) {
         return (
             <Typography variant="body2" color="text.secondary" role="status"
                         aria-label={i18n.t("layout_check_title")}>
@@ -355,7 +378,7 @@ export function LayoutCheckPanel({design, report, notReady, drawing = false}: {
             </Typography>
         );
     }
-    if (!hasErrors && !notReady && warnings.length === 0) {
+    if (quiet) {
         return report.ready ? (
             <Typography variant="body2" color="success.main" role="status"
                         aria-label={i18n.t("layout_check_title")}>
