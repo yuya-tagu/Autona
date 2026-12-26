@@ -277,35 +277,38 @@ class SetLoadService:
 
         `general.disable_scoreupdate` suppresses only the scores the payload
         brought, never the reset -- same as before.
+
+        The games won (`game_winners`) follow the scores the payload leaves,
+        so a reset that brings the same scores again keeps their order.
         """
         if not isinstance(data, dict):
             return False
         written = False
+        with StateManager.SaveBlock(), StateManager.lock:
+            if data.get("reset_score"):
+                for setTeam in (1, 2):
+                    written |= self._SetIfChanged(
+                        self._teamKey(self.DisplayTeam(setTeam), "score"),
+                        AutonaActions.SCORE_MIN)
 
-        if data.get("reset_score"):
-            for setTeam in (1, 2):
-                written |= self._SetIfChanged(
-                    self._teamKey(self.DisplayTeam(setTeam), "score"),
-                    AutonaActions.SCORE_MIN)
+            if not SettingsManager.Get("general.disable_scoreupdate", False):
+                for setTeam in (1, 2):
+                    raw = data.get(f"team{setTeam}score")
+                    if raw is None:
+                        continue
+                    value = self._asInt(raw)
+                    if value is None:
+                        logger.warning(
+                            f"Set load: ignoring non-numeric "
+                            f"team{setTeam}score {raw!r}")
+                        continue
+                    written |= self._SetIfChanged(
+                        self._teamKey(self.DisplayTeam(setTeam), "score"),
+                        max(AutonaActions.SCORE_MIN,
+                            min(AutonaActions.SCORE_MAX, value)))
 
-        if SettingsManager.Get("general.disable_scoreupdate", False):
-            return bool(written)
-
-        for setTeam in (1, 2):
-            raw = data.get(f"team{setTeam}score")
-            if raw is None:
-                continue
-            value = self._asInt(raw)
-            if value is None:
-                logger.warning(
-                    f"Set load: ignoring non-numeric team{setTeam}score "
-                    f"{raw!r}")
-                continue
-            written |= self._SetIfChanged(
-                self._teamKey(self.DisplayTeam(setTeam), "score"),
-                max(AutonaActions.SCORE_MIN,
-                    min(AutonaActions.SCORE_MAX, value)))
-
+            if written:
+                AutonaActions._FollowGameWinners(self.scoreboardNumber)
         return bool(written)
 
     # ── losers bracket flag ──────────────────────────────────────────────

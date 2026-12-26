@@ -195,6 +195,23 @@ def test_reset_score_zeroes_both_sides(service):
     assert (_score(1), _score(2)) == (0, 0)
 
 
+def test_the_games_won_follow_a_loaded_score(service, swap):
+    """AutonaActions._FollowGameWinners; the reset a payload starts with is
+    no lost game when the same score comes after it."""
+    winners = f"{PREFIX}.game_winners"
+    service.ApplyScores({"team1score": 0, "team2score": 1})
+    service.ApplyScores({"team1score": 1, "team2score": 1})
+    assert SM.Get(winners) == [2, 1]
+    service.ApplyScores(
+        {"reset_score": True, "team1score": 1, "team2score": 1})
+    assert SM.Get(winners) == [2, 1]
+    swap.value = True
+    service.ApplyScores({"team1score": 2, "team2score": 1})
+    assert SM.Get(winners) == [2, 1, 2]
+    service.ApplyScores({"reset_score": True})
+    assert SM.Get(winners) == []
+
+
 def test_reset_still_applies_when_score_updates_are_disabled(service):
     service.ApplyScores({"team1score": 3, "team2score": 1})
     SettingsManager.settings = {"general": {"disable_scoreupdate": True}}

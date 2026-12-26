@@ -1449,7 +1449,7 @@ test("a load says whether the record or the slot is missing", async () => {
 const after = (a, b) => Boolean(
     a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-test("one card has BEST OF, the teams, the scores and their buttons; 反映 is in the bar",
+test("one card has BEST OF, the teams, the scores, their buttons and 反映",
      async () => {
     server.format = {format: "team", board: 2, nextBoard: 12};
     server.pending[2].board = board({players: [[slot(), slot(), slot()],
@@ -1486,18 +1486,56 @@ test("one card has BEST OF, the teams, the scores and their buttons; 反映 is i
     expect(match).toContainElement(
         screen.getByRole("textbox", {name: i18n.t("score_players_per_team")}));
 
-    // The bar has what acts on the whole board, 反映 last; the reset of all
+    // Under them what acts on the whole board, 反映 last; the reset of all
     // is not beside it (in the menu).
-    const bar = screen.getByTestId("score-bottom");
-    expect(after(match, bar)).toBe(true);
-    expect(within(bar).getAllByRole("button").map((one) => one.textContent))
+    const panel = screen.getByTestId("score-apply-panel");
+    expect(match).toContainElement(panel);
+    expect(after(button("score_score_reset"), panel)).toBe(true);
+    expect(within(panel).getAllByRole("button").map((one) => one.textContent))
         .toEqual([i18n.t("score_discard"), i18n.t("score_apply")]);
     expect(screen.queryByRole("button", {name: i18n.t("score_reset_all")}))
         .toBeNull();
     expect(menuItem("score_reset_all")).toBeInTheDocument();
 });
 
-test("the bar says what the stream shows, also while other values wait", async () => {
+test("in a narrow page 反映 is a row under the match card, told while it is held at the bottom",
+     async () => {
+    let tell;
+    window.matchMedia = () => ({matches: false, addEventListener: () => undefined,
+                                removeEventListener: () => undefined});
+    window.IntersectionObserver = class {
+        constructor(callback) {
+            tell = (isIntersecting, top) => callback(
+                [{isIntersecting, boundingClientRect: {top}}]);
+        }
+        observe() {}
+        disconnect() {}
+    };
+    const {style} = document.documentElement;
+    const height = () => style.getPropertyValue("--page-bar-height");
+    try {
+        await renderPage();
+        const match = screen.getByRole("region", {name: i18n.t("score_matchup")});
+        const panel = screen.getByTestId("score-apply-panel");
+        expect(match).not.toContainElement(panel);
+        expect(after(match, panel)).toBe(true);
+        expect(screen.queryByTestId("score-on-air")).toBeNull();
+        tell(true, 500);
+        expect(height()).toBe("");
+        tell(false, 900);
+        expect(height()).not.toBe("");
+        // Gone with the panel.
+        openTab("score_tab_prepare");
+        expect(screen.queryByTestId("score-apply-panel")).toBeNull();
+        expect(height()).toBe("");
+        expect(style.scrollPaddingBottom).toBe("");
+    } finally {
+        delete window.matchMedia;
+        delete window.IntersectionObserver;
+    }
+});
+
+test("beside 反映 is what the stream shows, also while other values wait", async () => {
     setState({score: {
         "1": board({bestOf: 3, scores: [1, 0], players: [
             [slot({name: "Taro & Co"})], [slot()]]}),
@@ -1512,14 +1550,14 @@ test("the bar says what the stream shows, also while other values wait", async (
             interpolation: {escapeValue: false}}));
 });
 
-test("there is no bar without 反映: a headless board, the crew board", async () => {
+test("there is no panel without 反映: a headless board, the crew board", async () => {
     server.pending[1] = {held: false, dirty: false, board: board()};
     await renderPage();
-    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    expect(screen.queryByTestId("score-apply-panel")).toBeNull();
 
     server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
-    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    expect(screen.queryByTestId("score-apply-panel")).toBeNull();
     // Nor the tabs: the crew board has no scores of its own to take away.
     expect(screen.queryByRole("tab")).toBeNull();
 });
@@ -1552,14 +1590,14 @@ test("the preparation tab has the match tab's fields, the note where the scores 
         .toBeInTheDocument();
     ["score_swap", "score_score_reset", "score_start"].forEach(
         (key) => expect(button(key)).toBeInTheDocument());
-    // 反映 is the running match's: no bar here.
-    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    // 反映 is the running match's: not here.
+    expect(screen.queryByTestId("score-apply-panel")).toBeNull();
     expect(screen.queryByRole("button", {name: i18n.t("score_apply")})).toBeNull();
 
     openTab("score_tab_live");
     expect(scores()).toBeInTheDocument();
     expect(note()).toBeNull();
-    expect(screen.getByTestId("score-bottom")).toBeInTheDocument();
+    expect(screen.getByTestId("score-apply-panel")).toBeInTheDocument();
 });
 
 test("the tab shown last is shown again", async () => {
@@ -1857,17 +1895,19 @@ test("a name and a score the stream does not show yet are marked", async () => {
 
 // ── a wide page ──────────────────────────────────────────────────────────
 
+// jsdom has none: `answer` tells which queries match.
+const mediaQueries = (answer) => (query) => ({
+    matches: answer(query), addEventListener: () => undefined,
+    removeEventListener: () => undefined});
+
 test("with room, one player's characters are in the card, and their failure too",
      async () => {
-    // jsdom has none: every query is answered yes.
-    window.matchMedia = () => ({matches: true, addEventListener: () => undefined,
-                                removeEventListener: () => undefined});
+    window.matchMedia = mediaQueries(() => true);
     try {
         await renderPage();
         expect(within(card(1)).getByRole("combobox",
                                          {name: i18n.t("score_character")}))
             .toBeEnabled();
-        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "false");
 
         // Another game, its list not read.
         refuse["/api/v1/characters"] = {status: 500, code: "X"};
@@ -1878,10 +1918,44 @@ test("with room, one player's characters are in the card, and their failure too"
         const failed = await within(card(1)).findByText(
             i18n.t("top8_characters_unavailable"));
         expect(failed).toBeVisible();
-        // Once: not again in the details.
-        await openDetails(1);
+        // Once: not again in the details, open there.
+        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "true");
         expect(within(card(1)).getAllByText(
             i18n.t("top8_characters_unavailable"))).toHaveLength(1);
+    } finally {
+        delete window.matchMedia;
+    }
+});
+
+test("on a large page the details are open until they are closed", async () => {
+    window.matchMedia = mediaQueries(() => true);
+    try {
+        await renderPage();
+        expect(within(card(1)).getByRole("textbox",
+                                         {name: i18n.t("score_twitter")}))
+            .toBeInTheDocument();
+        fireEvent.click(detailsToggle(1));
+        await settle(1000);
+        await settle();
+        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "false");
+        expect(detailsToggle(2)).toHaveAttribute("aria-expanded", "true");
+    } finally {
+        delete window.matchMedia;
+    }
+});
+
+test("several players a team have their details open on a high page only",
+     async () => {
+    window.matchMedia = mediaQueries((query) => !query.includes("height"));
+    server.pending[1].board = board({players: [[slot(), slot()], [slot()]]});
+    try {
+        await renderPage();
+        const open = (team, slotNumber) =>
+            within(card(team, slotNumber)).getByRole(
+                "button", {name: i18n.t("score_details")})
+                .getAttribute("aria-expanded");
+        expect([open(1, 1), open(1, 2), open(2, 1)])
+            .toEqual(["false", "false", "true"]);
     } finally {
         delete window.matchMedia;
     }
@@ -1895,12 +1969,17 @@ const bestOfButton = (n) => within(bestOfGroup()).getByRole(
     "button", {name: i18n.t("score_best_of_n", {n})});
 const bestOfStatus = () => screen.getByTestId("score-best-of-status");
 
-test("BEST OF is 3, 5 or another; none set is said", async () => {
+const noBestOfButton = () => within(bestOfGroup()).getByRole(
+    "button", {name: i18n.t("score_best_of_none")});
+
+test("BEST OF is none, 3, 5 or another", async () => {
     await renderPage();
     expect(within(bestOfGroup()).getAllByRole("button")
         .map((one) => one.textContent))
-        .toEqual(["3", "5", i18n.t("score_best_of_other")]);
-    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_unset"));
+        .toEqual(["-", "3", "5", i18n.t("score_best_of_other")]);
+    // None set is a choice as the others are, not told apart.
+    expect(noBestOfButton()).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toBeEmptyDOMElement();
     expect(bestOfButton(3)).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(bestOfButton(5));
@@ -1909,6 +1988,15 @@ test("BEST OF is 3, 5 or another; none set is said", async () => {
     expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 3}));
     await settle();
     expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([{bestOf: 5}]);
+
+    server.pending[1].board = board({bestOf: 5});
+    await notify("scoreboard_pending", {board: 1, dirty: true});
+    fireEvent.click(noBestOfButton());
+    expect(noBestOfButton()).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toBeEmptyDOMElement();
+    await settle();
+    expect(writes("PATCH", `${BOARD}/1/match`))
+        .toEqual([{bestOf: 5}, {bestOf: 0}]);
 });
 
 test("another BEST OF is typed in the place of its button", async () => {

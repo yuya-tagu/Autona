@@ -555,6 +555,12 @@ async function Transcript(text) {
   }
 }
 
+// The HTML SetInnerHtml is fading an element out for, by element ({html}, one
+// object per fade), until it is in the DOM: what a new value is compared with
+// then. Compared with the DOM, a value that goes back during the fade would
+// look like no change, and the fade would leave the one in between.
+var tshPendingHtml = new WeakMap();
+
 // Sets an element's inner HTML
 // Sequence: runs anim_out > changes content > runs anim_in
 // Uses FitText to scale div contents to fit
@@ -586,7 +592,9 @@ async function SetInnerHtml(element, html, settings = {}) {
   await document.fonts.ready;
 
   // Decode the HTML content to compare
-  const currentText = he.decode(String(element.find(".text").html()).replace(/'/g, '"'));
+  const node = element[0];
+  const shownHtml = tshPendingHtml.get(node)?.html ?? element.find(".text").html();
+  const currentText = he.decode(String(shownHtml).replace(/'/g, '"'));
   const newText = he.decode(String(html).replace(/'/g, '"'));
 
   if (force === true || currentText !== newText) {
@@ -611,12 +619,23 @@ async function SetInnerHtml(element, html, settings = {}) {
         gsap.set(element.find(".text"), anim_in);
       } else {
         anim_out.onComplete = null;
+        anim_out.onInterrupt = null;
         gsap.fromTo(element.find(".text"), anim_out, anim_in);
       }
     };
 
     if (!firstRun) {
-      anim_out.onComplete = ()=>updateElement(element, html, firstRun)
+      const pending = { html };
+      const settled = () => {
+        // Not when a later fade took over.
+        if (tshPendingHtml.get(node) === pending) tshPendingHtml.delete(node);
+      };
+      tshPendingHtml.set(node, pending);
+      anim_out.onComplete = () => {
+        settled();
+        updateElement(element, html, firstRun);
+      };
+      anim_out.onInterrupt = settled;
       await gsap.to(element.find(".text"), anim_out);
     } else {
       anim_out.onComplete = ()=>updateElement(element, html, firstRun)

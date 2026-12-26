@@ -34,7 +34,10 @@ golden it is applied to. Then, for every field a table lists:
 - `cycles`: printed old -> new (the comment above each entry says why);
 - the field really moved: a table holds no value the old tree had already.
 
-Exit status 0 when everything holds. Nothing here is imported by the tests.
+The steps of the test module's GAME_WINNERS_CHANGES, whose rows changed form
+once more after S4ac-4, are reported as not seen in a run.
+
+Exit status 0 when everything else holds. Nothing here is imported by the tests.
 """
 import json
 import os

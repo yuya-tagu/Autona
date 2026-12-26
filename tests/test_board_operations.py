@@ -82,6 +82,7 @@ from tests.test_player_slot_publish import slotEnv  # noqa: F401  (fixture)
 from tests.test_api_v1 import client, webApp  # noqa: F401  (fixtures)
 from tests.fixtures.player_slots.recording import digest, encode
 from tests.fixtures.stats.spies import StatsTriggers
+from tests.fixtures.write_recording import withoutGameWinners
 
 RECORD = os.environ.get("AUTONA_RECORD_BOARD_OPERATIONS") == "1"
 GOLDEN_PATH = (Path(__file__).resolve().parent / "fixtures"
@@ -154,7 +155,7 @@ class _Published:
         self.bigChanges = 0
 
     def _onDelta(self, payload):
-        self.deltas.append(payload.get("delta", []))
+        self.deltas.append(withoutGameWinners(payload.get("delta", [])))
 
     def _onBigChange(self):
         self.bigChanges += 1
@@ -214,8 +215,7 @@ def _digestAssets(value):
 
 
 def _boardState(app, prefix=PREFIX):
-    with StateManager.lock:
-        value = deep_clone(StateManager.Get(prefix) or {})
+    value = _boardSubtree(prefix)
     exact = _normalise(encode(value), app)
     readable = json.loads(_normalise(orjson.dumps(
         _digestAssets(value),
@@ -244,13 +244,12 @@ def _keyOrders(value, path=""):
 
 
 def _boardKeyOrder(prefix=PREFIX):
-    with StateManager.lock:
-        return _keyOrders(deep_clone(StateManager.Get(prefix) or {}))
+    return _keyOrders(_boardSubtree(prefix))
 
 
 def _boardSubtree(prefix=PREFIX):
     with StateManager.lock:
-        return deep_clone(StateManager.Get(prefix) or {})
+        return deep_clone(withoutGameWinners(StateManager.Get(prefix) or {}))
 
 
 # ── the operations ───────────────────────────────────────────────────────
@@ -1648,6 +1647,24 @@ def _withTheRecordedRows(raw, rows, order):
             for key in order[""]}
 
 
+# `game_winners` (left out of what is compared: withoutGameWinners) is one
+# more key of the board that was published before a followed set, so these
+# steps keep 2 of the 5 keys the cycle diffs instead of 1 of 4 and are a row
+# per field again, not one row for the whole board (the note above the
+# S4AC4_* tables). The rows give the same board.
+GAME_WINNERS_CHANGES = {
+    "clear operations": {"follow a set": {
+        "published": [1, 0, "3d4167913e730312"],
+        "publishedRows": "f7756b4a6303769d"}},
+    "singles clear operations": {"follow a set without keeping mains": {
+        "published": [1, 0, "e634652c985ce655"],
+        "publishedRows": "a376ba0b0c0f957e"}},
+    "set load pre-pass": {"follow a set without keeping mains": {
+        "published": [1, 0, "3d4167913e730312"],
+        "publishedRows": "f7756b4a6303769d"}},
+}
+
+
 def _assertReplayed(app, section, recorded, raws, keyOrders, golden,
                     changes):
     """`recorded` against `golden` (the recording with every earlier
@@ -1662,6 +1679,8 @@ def _assertReplayed(app, section, recorded, raws, keyOrders, golden,
         entry = json.loads(json.dumps(entry))
         expectedRows.append(entry["state"].pop("stages", None))
         expected.append(_withChanges(entry, changes, recording))
+    expected = [_withChanges(entry, GAME_WINNERS_CHANGES.get(section, {}),
+                             expected) for entry in expected]
     assert [e["step"] for e in recorded] == [e["step"] for e in expected]
     assert all("stages" not in raw for raw in raws), (
         "a board has the game tracker's rows again")

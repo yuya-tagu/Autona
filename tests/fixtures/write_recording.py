@@ -34,6 +34,22 @@ def encodeDelta(delta):
         default=lambda obj: str(obj) if isinstance(obj, type) else obj)
 
 
+def withoutGameWinners(value):
+    """A state value, or the rows of a delta, without `game_winners`
+    (AutonaActions._FollowGameWinners): the recordings of the board
+    operations, the player and set loads and the statistics are older than
+    the key, which tests/test_actions.py covers."""
+    if isinstance(value, dict):
+        return {key: withoutGameWinners(item) for key, item in value.items()
+                if key != "game_winners"}
+    if isinstance(value, list):
+        return [withoutGameWinners(item) for item in value
+                if not (isinstance(item, dict)
+                        and isinstance(item.get("path"), list)
+                        and "game_winners" in item["path"])]
+    return value
+
+
 class WriteRecorder:
     """Records the writes and publications made while it is active."""
 

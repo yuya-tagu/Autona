@@ -1744,8 +1744,27 @@ class StateManager:
             # As CreateFilesDict / RemoveFilesDict name what is below it.
             return "/".join(str(key).replace("/", "_") for key in path)
 
-        for path in (diff.get(StateDiff.CHANGED, [])
-                     + diff.get(StateDiff.TYPE_CHANGED, [])):
+        def leaf(path):
+            """What `path` is exported in: a list is one file, whole."""
+            node = snapshot
+            for depth, key in enumerate(path):
+                if isinstance(node, (list, tuple)):
+                    return path[:depth]
+                try:
+                    node = node[key]
+                except (KeyError, IndexError, TypeError):
+                    break
+            return path
+
+        # A key that came or went inside a list is a change of the list.
+        removed, added = ([path for path in diff.get(action, [])
+                           if leaf(path) == path]
+                          for action in (StateDiff.REMOVED, StateDiff.ADDED))
+        for path in dict.fromkeys(
+                leaf(path) for action, paths in diff.items()
+                for path in paths
+                if action not in (StateDiff.REMOVED, StateDiff.ADDED)
+                or leaf(path) != path):
             try:
                 newValue = StateDiff.ValueAt(snapshot, path)
             except Exception:
@@ -1764,11 +1783,11 @@ class StateManager:
             else:
                 StateManager.CreateFilesDict(filename(path), newValue)
 
-        for path in diff.get(StateDiff.REMOVED, []):
+        for path in removed:
             StateManager.RemoveFilesDict(
                 filename(path), StateDiff.ValueAt(oldState, path))
 
-        for path in diff.get(StateDiff.ADDED, []):
+        for path in added:
             try:
                 value = StateDiff.ValueAt(snapshot, path)
                 if value is None and len(path) == 1:

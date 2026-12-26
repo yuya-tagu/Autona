@@ -316,8 +316,9 @@ class AutonaActions:
 
     # ── helpers ──────────────────────────────────────────────────────────
 
-    def _clampScore(self, value: int) -> int:
-        return max(self.SCORE_MIN, min(self.SCORE_MAX, value))
+    @classmethod
+    def _clampScore(cls, value: int) -> int:
+        return max(cls.SCORE_MIN, min(cls.SCORE_MAX, value))
 
     @staticmethod
     def _asInt(value, default=0) -> int:
@@ -651,13 +652,11 @@ class AutonaActions:
             return None
 
         key = f"score.{board}.team.{team}.score"
-        with StateManager.lock:
+        with StateManager.SaveBlock(), StateManager.lock:
             value = self._clampScore(
                 self._asInt(StateManager.Get(key, 0)) + self._asInt(delta))
-            # No SaveBlock: a single write is already a single save cycle
-            # (the block was for the game row that followed it, ADR-005 S4t,
-            # gone with the tracker in S4ac-4).
             StateManager.Set(key, value)
+            self._FollowGameWinners(board)
         return value
 
     def ResetScore(self, board):
@@ -674,10 +673,11 @@ class AutonaActions:
             # routing board 3 to the widget.
             logger.debug(f"ResetScore: board {board} has no team-level score")
             return False
-        with StateManager.SaveBlock():
+        with StateManager.SaveBlock(), StateManager.lock:
             for team in (1, 2):
                 StateManager.Set(
                     f"score.{board}.team.{team}.score", self.SCORE_MIN)
+            self._FollowGameWinners(board)
         return True
 
     def SetScore(self, board, team, value):
@@ -715,9 +715,40 @@ class AutonaActions:
                 "(crew scores are summed from member stocks); ignoring")
             return None
         value = self._clampScore(self._asInt(value))
-        with StateManager.lock:
+        with StateManager.SaveBlock(), StateManager.lock:
             self._SetIfChanged(f"score.{board}.team.{team}.score", value)
+            self._FollowGameWinners(board)
         return value
+
+    @classmethod
+    def _FollowGameWinners(cls, board, swapped=False):
+        """Bring `score.{board}.game_winners` in line with the two scores:
+        who won each game played, first to last, as the state's team numbers
+        (1 / 2). The caller has just written the scores and holds the lock
+        and the block (SetLoadService.ApplyScores calls it too).
+
+        The list has each team as often as its score says, whatever the best
+        of is. A score that grew adds its team at the end, one that shrank
+        takes that team's latest wins out. Two scores that grow at once do
+        not say in which order: team 1's come first. `swapped`: the sides
+        were exchanged, the order of the games stays.
+
+        A new list each time: the published state and the 反映 hold keep
+        references to the old one.
+        """
+        key = f"score.{board}.game_winners"
+        held = StateManager.Get(key)
+        winners = [team for team in held if team in (1, 2)] \
+            if isinstance(held, list) else []
+        if swapped:
+            winners = [3 - team for team in winners]
+        for team in (1, 2):
+            score = cls._clampScore(cls._asInt(
+                StateManager.Get(f"score.{board}.team.{team}.score")))
+            while winners.count(team) > score:
+                del winners[len(winners) - 1 - winners[::-1].index(team)]
+            winners += [team] * (score - winners.count(team))
+        cls._SetIfChanged(key, winners)
 
     # ── team color ───────────────────────────────────────────────────────
 
@@ -843,9 +874,9 @@ class AutonaActions:
         """Exchange the two sides of a board in one save cycle. True if it
         applied; False for the crew board, which swaps itself.
 
-        What crosses over: every player slot, the score, the losers flag,
-        and the team name and crest. The team colors stay where they are --
-        they are the sides' colors, not the players'.
+        What crosses over: every player slot, the score, the games won, the
+        losers flag, and the team name and crest. The team colors stay where
+        they are -- they are the sides' colors, not the players'.
         `score.{n}.teamsSwapped` is toggled: it is what tells a set load which
         side a set's first entrant goes to (`SetLoadService.DisplayTeam`), so
         clearing a board never resets it.
@@ -876,6 +907,7 @@ class AutonaActions:
                 self._ExchangeLeaves(
                     f"{prefix}.team.1", f"{prefix}.team.2", TEAM_SWAP_ORDER,
                     TEAM_DEFAULTS, TEAM_ALWAYS, listedOnly=True)
+                self._FollowGameWinners(board, swapped=True)
                 StateManager.Set(f"{prefix}.teamsSwapped", not bool(
                     StateManager.Get(f"{prefix}.teamsSwapped", False)))
                 # A slot pair holding two ids: both teams have other
@@ -1036,9 +1068,11 @@ class AutonaActions:
             logger.debug(f"ClearScore: board {board} is not a score board")
             return False
         with StateManager.SaveBlock():
-            for team in (1, 2):
-                self._SetIfChanged(
-                    f"score.{board}.team.{team}.score", self.SCORE_MIN)
+            with StateManager.lock:
+                for team in (1, 2):
+                    self._SetIfChanged(
+                        f"score.{board}.team.{team}.score", self.SCORE_MIN)
+                self._FollowGameWinners(board)
             for team in (1, 2):
                 self.SetTeamLosers(board, team, False)
         return True

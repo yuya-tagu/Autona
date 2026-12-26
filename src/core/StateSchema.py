@@ -272,6 +272,7 @@ SCORE_BOARD_KEYS = (
     "station",
     "station_queue",
     "teamsSwapped",
+    "game_winners",          # list: who won each game, 1 / 2; not on board 3
     "last_sets.{T}.{I}",
     "history_sets.{T}.{I}",
     "recent_sets",           # dict: sets, request_time

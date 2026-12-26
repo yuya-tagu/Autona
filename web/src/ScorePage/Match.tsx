@@ -2,8 +2,12 @@ import React from "react";
 import {
     Box,
     Button,
+    FormControlLabel,
+    Stack,
+    Switch,
     ToggleButton,
     ToggleButtonGroup,
+    Tooltip,
     Typography,
 } from "@mui/material";
 import {EventNote} from "@mui/icons-material";
@@ -14,7 +18,7 @@ import {COMPACT_HEIGHT, PLAYER_COLORS} from "../themes";
 
 // The middle of the SCORE page's match card (boards 1/2), between the two
 // teams: BEST OF, and under it what the tab in force puts there -- the scores
-// ("In match") or the note that the next match is being prepared.
+// and 反映 ("In match") or the note that the next match is being prepared.
 
 // ── the tabs ──
 
@@ -68,15 +72,15 @@ export function firstTo(bestOf: number): number {
 // ── BEST OF ──
 
 const BEST_OF_RANGE: [number, number] = [0, 99];
-const CHOICES = [3, 5];
+const CHOICES = [0, 3, 5];
 const OTHER = "other";
 
-// 3, 5, or a number typed in the place of "other". Without one the overlays
-// draw no games and nothing ends the match, and a set loaded without its own
-// keeps the match before's (`kept`): both are said in yellow beside it. A
-// press of the length already chosen confirms a kept one, as another one does
-// once it is taken (`onConfirm`). `changed`: the stream has another. In one
-// line below sm, in two in the match card's middle column from sm up.
+// None ("-": the overlays draw no games and nothing ends the match), 3, 5, or
+// a number typed in the place of "other". A set loaded without its own keeps
+// the match before's (`kept`), said in yellow beside it. A press of the length
+// already chosen confirms a kept one, as another one does once it is taken
+// (`onConfirm`). `changed`: the stream has another. In one line below sm, in
+// two in the match card's middle column from sm up.
 export function BestOfField({value, kept, changed, onConfirm, send}: {
     value: number;
     kept: boolean;
@@ -96,11 +100,10 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
             input?.select();
         }
     }, [typing]);
-    const other = typing || (shown > 0 && !CHOICES.includes(shown));
+    const other = typing || !CHOICES.includes(shown);
     // Not said of a choice on its way.
     const stillKept = kept && shown === value;
-    const noted = shown === 0 || stillKept;
-    const framed = noted || changed || shown !== value;
+    const framed = stillKept || changed || shown !== value;
     const statusId = React.useId();
 
     return (
@@ -134,7 +137,7 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                     gridArea: "choices",
                     "& .MuiToggleButton-root": {
                         flex: {sm: 1},
-                        minWidth: 44,
+                        minWidth: 40,
                         height: COMPACT_HEIGHT,
                         py: 0,
                         fontWeight: 700,
@@ -149,9 +152,10 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
             >
                 {CHOICES.map((choice) => (
                     <ToggleButton key={choice} value={choice}
-                                  aria-label={i18n.t("score_best_of_n",
-                                                     {n: choice})}>
-                        {choice}
+                                  aria-label={choice === 0
+                                      ? i18n.t("score_best_of_none")
+                                      : i18n.t("score_best_of_n", {n: choice})}>
+                        {choice === 0 ? "-" : choice}
                     </ToggleButton>
                 ))}
                 {other ? (
@@ -166,7 +170,8 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                                  onConfirm();
                              }
                          }}
-                         sx={{flex: {sm: 1}, ml: "-1px",
+                         sx={{flex: {sm: 1}, width: {xs: 64, sm: "auto"},
+                              ml: "-1px",
                               ...(framed ? CHANGED_SX : {})}}>
                         <RangeField
                             label={i18n.t("score_best_of_other_field")}
@@ -179,7 +184,7 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                             buttons={false}
                             width="100%"
                             send={async (next) => choose(next)}
-                            sx={{minWidth: 64, "& .MuiOutlinedInput-root": {
+                            sx={{minWidth: 56, "& .MuiOutlinedInput-root": {
                                 borderTopLeftRadius: 0,
                                 borderBottomLeftRadius: 0,
                             }}}
@@ -198,10 +203,10 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                 noWrap
                 data-testid="score-best-of-status"
                 sx={{gridArea: "status", textAlign: {sm: "right"},
-                     color: noted ? "warning.main" : "text.secondary",
-                     fontWeight: noted ? 700 : 400}}
+                     color: stillKept ? "warning.main" : "text.secondary",
+                     fontWeight: stillKept ? 700 : 400}}
             >
-                {shown === 0 ? i18n.t("score_best_of_unset")
+                {shown === 0 ? null
                     : stillKept ? i18n.t("score_best_of_kept")
                     : i18n.t("score_first_to", {n: firstTo(shown)})}
             </Typography>
@@ -319,6 +324,136 @@ export function ScorePanel({scores, changed, bestOf, beside, adjust, set}: {
                 />
             ))}
         </Box>
+    );
+}
+
+// ── 反映 ──
+
+// As a bar, with its frame.
+const APPLY_BAR_HEIGHT = 44;
+
+// While the bar is held at the window's bottom, what floats there (the
+// snackbars) is told to stand above it. `end`: where the bar's own place ends,
+// out of sight below while it is held.
+function useHeldBar(bar: boolean, end: React.RefObject<HTMLElement | null>) {
+    React.useEffect(() => {
+        if (!bar || !end.current) {
+            return undefined;
+        }
+        const {style} = document.documentElement;
+        // A field the focus moves to is scrolled clear of it.
+        style.scrollPaddingBottom = `${APPLY_BAR_HEIGHT + 8}px`;
+        const free = () => style.removeProperty("--page-bar-height");
+        const observer = new IntersectionObserver((entries) => {
+            const {isIntersecting, boundingClientRect} =
+                entries[entries.length - 1];
+            if (!isIntersecting && boundingClientRect.top > 0) {
+                style.setProperty("--page-bar-height",
+                                  `${APPLY_BAR_HEIGHT}px`);
+            } else {
+                free();
+            }
+        });
+        observer.observe(end.current);
+        return () => {
+            observer.disconnect();
+            free();
+            style.scrollPaddingBottom = "";
+        };
+    }, [bar, end]);
+}
+
+// What puts the match on the stream, or takes back what is not there yet:
+// under the scores, at the foot of the middle column, wherever the window's
+// edges are; it stays in sight while longer team columns scroll. `bar` (below
+// sm): a row under the match card, at the window's bottom while the match is
+// longer than the window.
+export function ApplyPanel({bar, onAir, immediate, chooseImmediate, dirty,
+                            onDiscard, onApply}: {
+    bar: boolean;
+    // What the stream shows now (no room for it in the bar).
+    onAir: string;
+    // 即時反映; null: the board has no such switch.
+    immediate: boolean | null;
+    chooseImmediate: (on: boolean) => void;
+    dirty: boolean;
+    onDiscard: () => void;
+    onApply: () => void;
+}) {
+    const end = React.useRef<HTMLDivElement>(null);
+    useHeldBar(bar, end);
+    return (
+        <>
+        <Box
+            data-testid="score-apply-panel"
+            sx={{
+                display: "flex", position: "sticky",
+                ...(bar ? {
+                    alignItems: "center", justifyContent: "flex-end", gap: 1,
+                    // Over the status line at the bottom of a narrow window
+                    // (AppShell's).
+                    bottom: "var(--app-status-bar, 0px)", zIndex: "appBar",
+                    height: APPLY_BAR_HEIGHT, mt: 1, px: 1.25,
+                    bgcolor: "autona.bgSecondary",
+                    border: "1px solid", borderColor: "divider",
+                    borderRadius: 1,
+                } : {
+                    gridArea: "apply", alignSelf: "start",
+                    flexDirection: "column", gap: 0.75, pt: 1,
+                    top: "calc(var(--app-top-bar, 0px) + 8px)",
+                    borderTop: "1px solid", borderColor: "divider",
+                }),
+            }}
+        >
+            {immediate !== null && (
+                <Tooltip describeChild title={i18n.t(
+                    "score_apply_immediately_tooltip")}>
+                    <FormControlLabel
+                        sx={{mr: bar ? "auto" : 0, whiteSpace: "nowrap"}}
+                        control={
+                            <Switch
+                                size="small"
+                                checked={immediate}
+                                onChange={(event) =>
+                                    chooseImmediate(event.target.checked)}
+                            />
+                        }
+                        label={i18n.t("score_apply_immediately")}
+                    />
+                </Tooltip>
+            )}
+            {/* One over the other where the words are too long (English). */}
+            <Stack direction="row" spacing={1} useFlexGap
+                   flexWrap={bar ? "nowrap" : "wrap"}>
+                <Button variant="outlined" size="small" disabled={!dirty}
+                        sx={{whiteSpace: "nowrap", flex: "1 0 auto", px: 1}}
+                        title={i18n.t("score_discard_tooltip")}
+                        onClick={onDiscard}>
+                    {i18n.t("score_discard")}
+                </Button>
+                <Tooltip title={i18n.t("score_apply_tooltip")}>
+                    <Box component="span"
+                         sx={{flex: "1 0 auto", minWidth: 74}}>
+                        <Button variant="contained" size="small" fullWidth
+                                sx={{px: 1}} disabled={!dirty}
+                                onClick={onApply}>
+                            {i18n.t("score_apply")}
+                        </Button>
+                    </Box>
+                </Tooltip>
+            </Stack>
+            {!bar && (
+                <Typography variant="caption" color="text.secondary"
+                            data-testid="score-on-air" title={onAir}
+                            sx={{display: "-webkit-box", overflow: "hidden",
+                                 WebkitLineClamp: 3, WebkitBoxOrient: "vertical",
+                                 overflowWrap: "anywhere", lineHeight: 1.4}}>
+                    {onAir}
+                </Typography>
+            )}
+        </Box>
+        {bar && <Box ref={end} aria-hidden sx={{height: "1px", mt: "-1px"}}/>}
+        </>
     );
 }
 

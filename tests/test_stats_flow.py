@@ -74,7 +74,7 @@ import pytest
 
 from tests.conftest import apply_set, clear_players, edit_tag, load_player
 from tests.fixtures.write_recording import (
-    encode, encodeDelta, withoutNoOpWrites)
+    encode, encodeDelta, withoutGameWinners, withoutNoOpWrites)
 
 GOLDEN_PATH = Path(__file__).parent / "fixtures" / "stats" / "golden.json"
 RECORD = os.environ.get("AUTONA_RECORD_STATS") == "1"
@@ -253,7 +253,8 @@ class _Recorder:
         return False
 
     def _onDelta(self, payload):
-        self._deltas.append(encodeDelta(payload.get("delta")))
+        self._deltas.append(encodeDelta(
+            withoutGameWinners(payload.get("delta"))))
 
     def _onBig(self):
         self._deltas.append("BIG")
@@ -279,7 +280,8 @@ class _Recorder:
     def boards(self, *numbers):
         result = {}
         for number in numbers:
-            subtree = self.app.get(f"score.{number}") or {}
+            subtree = withoutGameWinners(
+                self.app.get(f"score.{number}") or {})
             result[str(number)] = {
                 "keys": list(subtree),
                 "stats": {leaf: encode(subtree[leaf])

@@ -175,6 +175,7 @@ def heldBoard():
     SM.Set(PREFIX, {})
     SM.Set(f"{PREFIX}.team.1.score", 0)
     SM.Set(f"{PREFIX}.team.2.score", 0)
+    SM.Set(f"{PREFIX}.game_winners", [])
     SM.HoldSubtree(PREFIX, exempt=schema.STATS_KEYS)
     if SM._export_thread is not None:
         SM._export_thread.join()
@@ -310,6 +311,90 @@ def test_reset_score_declines_the_crew_board(actions):
     # widget; the False return is what routes the caller there.
     assert actions.ResetScore(3) is False
     assert SM.Get("score.3") is None
+
+
+# ── who won each game (score.{n}.game_winners) ───────────────────────────
+
+def _winners():
+    return SM.Get(f"{PREFIX}.game_winners")
+
+
+def test_the_games_won_follow_the_score(actions, heldBoard):
+    for team, delta, expected in (
+            (1, 1, [1]), (2, 1, [1, 2]), (1, 1, [1, 2, 1]),
+            (2, 2, [1, 2, 1, 2, 2]),
+            # A point taken back is that team's latest win.
+            (1, -1, [1, 2, 2, 2]), (2, -2, [1, 2]), (2, -5, [1]),
+            (2, -1, [1])):
+        actions.AdjustScore(BOARD, team, delta)
+        assert _winners() == expected
+    # Typed: two that grow at once are team 1's first.
+    actions.SetScore(BOARD, 1, 2)
+    actions.SetScore(BOARD, 2, 1)
+    assert _winners() == [1, 1, 2]
+    actions.SetScore(BOARD, 1, 0)
+    assert _winners() == [2]
+    actions.ResetScore(BOARD)
+    assert _winners() == []
+    actions.SetScore(BOARD, 2, 1)
+    actions.ClearScore(BOARD)
+    assert _winners() == []
+
+
+def test_the_best_of_leaves_the_games_won(actions, heldBoard):
+    for team in (1, 2, 1):
+        actions.AdjustScore(BOARD, team, 1)
+    for bestOf in (5, 0, 1, 5):
+        actions.SetBestOf(BOARD, bestOf)
+        assert _winners() == [1, 2, 1]
+
+
+def test_a_swap_turns_the_games_won_and_keeps_their_order(actions, heldBoard):
+    for team in (1, 1, 2):
+        actions.AdjustScore(BOARD, team, 1)
+    actions.SwapTeams(BOARD)
+    assert _winners() == [2, 2, 1]
+    actions.AdjustScore(BOARD, 1, 1)
+    assert _winners() == [2, 2, 1, 1]
+
+
+@pytest.mark.parametrize("broken", [None, "12", {"1": 1}, [1, "2", None, 3]])
+def test_broken_games_won_are_put_right_by_the_next_score(
+        actions, heldBoard, broken):
+    SM.Set(f"{PREFIX}.team.1.score", 1)
+    SM.Set(f"{PREFIX}.game_winners", broken)
+    actions.AdjustScore(BOARD, 2, 1)
+    assert _winners() == [1, 2]
+
+
+def test_the_games_won_are_applied_and_discarded_with_the_score(
+        actions, heldBoard, spy):
+    key = f"{PREFIX}.game_winners"
+
+    def rows():
+        found = [(row["action"], row["path"][3:], row["value"])
+                 for delta in spy.deltas for row in delta["delta"]
+                 if row["path"][:3] == ["score", "1", "game_winners"]]
+        spy.deltas.clear()
+        return found
+
+    for team in (1, 2):
+        actions.AdjustScore(BOARD, team, 1)
+    assert SM.GetCommitted(key) == [] and rows() == []
+    actions.ApplyChanges(BOARD)
+    assert SM.GetCommitted(key) == [1, 2]
+    assert rows() == [("iterable_item_added", [0], 1),
+                      ("iterable_item_added", [1], 2)]
+
+    actions.AdjustScore(BOARD, 1, 1)
+    assert actions.DiscardChanges(BOARD) is True
+    assert _winners() == SM.GetCommitted(key) == [1, 2] and rows() == []
+
+    actions.AdjustScore(BOARD, 1, -1)
+    actions.ApplyChanges(BOARD)
+    assert SM.GetCommitted(key) == [2]
+    assert rows() == [("values_changed", [0], 2),
+                      ("iterable_item_removed", [1], 2)]
 
 
 # ── team colour ──────────────────────────────────────────────────────────
@@ -1242,8 +1327,8 @@ def test_a_best_of_writes_its_six_keys_in_one_cycle(heldBoard, spy):
     # In the order the spinbox's handler wrote them, and nothing after them
     # (the game tracker's `stages` came last until ADR-005 S4ac-4).
     assert list(SM.Get(PREFIX)) == [
-        "team", "best_of", "best_of_short_text", "best_of_text", "first_to",
-        "first_to_short_text", "first_to_text"]
+        "team", "game_winners", "best_of", "best_of_short_text", "best_of_text",
+        "first_to", "first_to_short_text", "first_to_text"]
 
 
 def test_republishing_an_unchanged_best_of_writes_nothing(heldBoard, spy):

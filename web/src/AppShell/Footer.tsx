@@ -91,8 +91,7 @@ export function StatusLine({place}: {place: StatusPlace}) {
     }, [place, said, counted]);
     const placed = {
         footer: {pt: said ? 1 : 0},
-        corner: {position: "fixed", left: 6,
-                 bottom: "calc(6px + var(--page-bar-height, 0px))",
+        corner: {position: "fixed", left: 6, bottom: 6,
                  width: SIDEBAR_WIDTH - 12, zIndex: 1100},
         bar: {position: "sticky", bottom: 0, zIndex: 1100},
     } as const;
