@@ -11,9 +11,11 @@ S3e-5 moved the rest of it: the triggers and the fetch.
 
 - **Triggers.** Core's own operations ask: a slot's player or seed changed
   (``PlayerService`` -- a load, a clear, a renamed player; ``PlayerChanged``),
-  other players on a team after a swap / move / clear (``AutonaActions``;
-  ``TeamsChanged``), and anyone who wants a statistic again (the web
-  routes, the Statistics page's among them; ``Refresh`` / ``RefreshAll``).
+  other players on a team after a move / clear (``AutonaActions``;
+  ``TeamsChanged``), a swap of the sides (for what the state does not
+  already answer: ``SwapSides``, below), and anyone who wants a statistic
+  again (the web routes, the Statistics page's among them; ``Refresh`` /
+  ``RefreshAll``).
   They used to be the player cards' Qt signals relayed by the board, so a
   board that was not built -- and the headless shell, which builds none --
   never fetched.
@@ -57,6 +59,19 @@ became a team board, or after another provider was loaded, with nothing
 asked for since, is written as it always was (the head-to-head would be
 left "loading" otherwise). Asking again settles it.
 
+A swap (``AutonaActions.SwapTeams``) changes which side each player is on,
+not who plays: the answers are already in the state, on the other side. An
+answer that was written is noted (`_answers`): whose it is, the game and the
+tournament it was asked for with, and when it was written. ``SwapSides``
+exchanges the answers whose note still holds instead of fetching them again
+(14 requests to Start.gg for the same two players), and tells the operation
+which statistics are left to ask for (``RefreshLater``). Only an answer
+that says it is one (``answered`` True: the provider's requests all came
+back) is noted -- a failed fetch reads as "no sets" otherwise -- and asking
+again or clearing forgets the note, so a statistic being fetched is always
+asked for again. A fetch in flight across a swap is dropped as ever: its
+slot holds the other player.
+
 Failures. A statistic that cannot be asked for (the fetch raised) is logged
 and the others are still asked for -- by RefreshAll, PlayerChanged and the
 queued team refreshes alike -- and a route that asked still answers "OK":
@@ -72,22 +87,27 @@ the Qt triggers' writes were.
 
 A board that is never published (the next match being prepared:
 StateManager.KeepUnpublished) has no statistics: nothing shows them, and
-start.gg is not asked. Refresh, TeamsChanged and UpdateUpsetFactor do nothing
-there; the board that shows the match asks once it starts (NextMatchService).
+start.gg is not asked. Refresh, TeamsChanged, SwapSides and UpdateUpsetFactor
+do nothing there; the board that shows the match asks once it starts
+(NextMatchService).
 
 Import side effects: none (pitfalls #1). Instances are cheap and
-stateless (``StatsService(n)``); the request numbers and the queued team
-refreshes are the class's.
+stateless (``StatsService(n)``); the request numbers, the notes of what was
+answered and the queued refreshes are the class's.
 """
 import contextlib
 import itertools
 import math
 import threading
+import time
 from datetime import datetime
+from typing import NamedTuple
 
 import orjson
 from loguru import logger
 
+from . import StateSchema as schema
+from .DictHelper import deep_clone
 from .PlayerService import DefaultPlayersPerTeam
 from .SettingsManager import SettingsManager
 from .StateManager import StateManager
@@ -110,6 +130,32 @@ def _EventDate(stamp):
 # "No such key" for a Get that must tell it from a stored None.
 _ABSENT = object()
 
+# How long an answer may be exchanged by a swap instead of fetched again.
+# The statistics grow while the event is played (a last set, a head-to-head
+# just finished), and a swap has always brought them up to date: past this
+# it still does. Long enough for the swaps around one match (the sides put
+# right, a swap undone), short enough not to outlive a set or two.
+SWAP_MAX_AGE_SECS = 5 * 60
+
+
+class _Asked(NamedTuple):
+    """A request for a statistic: its number, and what it was asked with
+    besides the players."""
+    number: int
+    videogame: object
+    # The last sets are the loaded event's (and the tournament's URL is the
+    # event's), so an answer is worth nothing in another one.
+    url: object
+
+
+class _Answered(NamedTuple):
+    """The note of an answer that was written: the ids it was asked for
+    (the team's player, or both sides' in order for the head-to-head), the
+    request, and when it was written (time.monotonic)."""
+    ids: tuple
+    asked: _Asked
+    writtenAt: float
+
 
 class StatsService:
     """The stats of one scoreboard. Bound to ``score.{scoreboardNumber}``."""
@@ -131,8 +177,13 @@ class StatsService:
     _generations = {}
     _counter = itertools.count(1)
 
-    # board -> the teams whose statistics are queued for the main thread
-    # (TeamsChanged). Under its own lock: it is taken from any thread, and
+    # (board, statistic, team) -> the _Answered note of what the state holds
+    # there, only while no later request was made and nothing cleared it
+    # (SwapSides). Read and written under StateManager.lock.
+    _answers = {}
+
+    # board -> the (statistic, team) pairs queued for the main thread
+    # (RefreshLater). Under its own lock: it is taken from any thread, and
     # never with anything else held.
     _queuedTeams = {}
     _queueLock = threading.Lock()
@@ -174,6 +225,12 @@ class StatsService:
     def VideogameId():
         """The loaded tournament's game, as the provider queries want it."""
         return StateManager.Get("provider_videogame.id")
+
+    @staticmethod
+    def TournamentUrl():
+        """The loaded event's URL."""
+        return StateManager.Get(
+            f"{schema.TOURNAMENT_INFO_ROOT}.{schema.TOURNAMENT_URL_KEY}")
 
     @staticmethod
     def _SameId(a, b) -> bool:
@@ -241,8 +298,17 @@ class StatsService:
 
     def TeamsChanged(self, teams):
         """An operation put other players on `teams` without loading anyone
-        (a swap, a move, a clear): fetch their statistics again -- the
-        head-to-head once, then each team's last sets / standings.
+        (a move, a clear): fetch their statistics again -- the head-to-head
+        once, then each team's last sets / standings (RefreshLater)."""
+        teams = {int(team) for team in teams}
+        if teams:
+            self.RefreshLater({(self.RECENT_SETS, None)} | {
+                (kind, team) for team in teams
+                for kind in (self.LAST_SETS, self.HISTORY_SETS)})
+
+    def RefreshLater(self, statistics):
+        """Fetch `statistics` ((statistic, team) pairs; the team is None for
+        the head-to-head) again.
 
         Not now: once the main thread is back in its event loop, in save
         cycles of their own after the operation's, and once however many
@@ -253,15 +319,15 @@ class StatsService:
 
         A Later that raises takes the board's queue back (logged, not
         raised: the operation is done): a queue left behind would swallow
-        every later TeamsChanged of the board."""
-        if not self._HasStatistics():
+        every later RefreshLater of the board."""
+        if not statistics or not self._HasStatistics():
             return
         board = self.scoreboardNumber
         with StatsService._queueLock:
             queued = StatsService._queuedTeams.get(board)
             first = queued is None
-            StatsService._queuedTeams[board] = (queued or set()) | {
-                int(team) for team in teams}
+            StatsService._queuedTeams[board] = (
+                queued or set()) | set(statistics)
         if not first:
             return
         fetcher = StatsService.fetcher
@@ -280,15 +346,100 @@ class StatsService:
     @staticmethod
     def _RunQueuedTeams(board):
         with StatsService._queueLock:
-            teams = StatsService._queuedTeams.pop(board, set())
-        if not teams:
-            return
+            queued = StatsService._queuedTeams.pop(board, set())
         stats = StatsService(board)
-        stats.RefreshQuietly(StatsService.RECENT_SETS)
-        for team in (1, 2):
-            if team in teams:
-                stats.RefreshQuietly(StatsService.LAST_SETS, team)
-                stats.RefreshQuietly(StatsService.HISTORY_SETS, team)
+        for statistic in ((StatsService.RECENT_SETS, None),
+                          (StatsService.LAST_SETS, 1),
+                          (StatsService.HISTORY_SETS, 1),
+                          (StatsService.LAST_SETS, 2),
+                          (StatsService.HISTORY_SETS, 2)):
+            if statistic in queued:
+                stats.RefreshQuietly(*statistic)
+
+    # ── a swap: the answers change sides ─────────────────────────────────
+
+    def SwapSides(self):
+        """The two sides of the board were just exchanged: exchange the
+        statistics that are still good with them, in the state. The
+        (statistic, team) pairs that are not, for RefreshLater -- which the
+        caller calls once it has let go of the state lock.
+
+        Called with the players already on their new sides, into the
+        caller's save cycle. A statistic left to ask for keeps what it
+        shows until it is asked, as it always did after a swap."""
+        with StateManager.lock:
+            if not self._HasStatistics():
+                return set()
+            singles = self.IsSingles()
+            left = set()
+            if not (singles and self._SwapRecentSets()):
+                left.add((self.RECENT_SETS, None))
+            for kind in (self.LAST_SETS, self.HISTORY_SETS):
+                swapped = self._SwapPlayerSets(kind) if singles else ()
+                left |= {(kind, team) for team in (1, 2)
+                         if team not in swapped}
+            return left
+
+    def _SwapRecentSets(self):
+        """The head-to-head seen from the other side; False when it has to
+        be asked for. Caller holds StateManager.lock."""
+        key = (self.scoreboardNumber, self.RECENT_SETS, None)
+        answer = StatsService._answers.pop(key, None)
+        recent = StateManager.Get(f"{self.prefix}.recent_sets")
+        if not (self._StillGood(answer, (self.PlayerId(2), self.PlayerId(1)))
+                and isinstance(recent, dict)
+                and isinstance(recent.get("sets"), list)):
+            return False
+        # New values, not the state's own changed in place: the published
+        # state the next diff compares with can be the same objects.
+        StateManager.SetIfChanged(f"{self.prefix}.recent_sets", {
+            **recent,
+            "sets": [self._FromTheOtherSide(set_) for set_ in recent["sets"]],
+        })
+        StatsService._answers[key] = answer._replace(ids=answer.ids[::-1])
+        return True
+
+    @staticmethod
+    def _FromTheOtherSide(set_):
+        """A head-to-head's set with player 1 and 2 exchanged: the score's
+        order and the winner (0 / 1), the only two that name a side."""
+        if not isinstance(set_, dict):
+            return set_
+        flipped = dict(set_)
+        if isinstance(set_.get("score"), (list, tuple)):
+            flipped["score"] = list(reversed(set_["score"]))
+        if set_.get("winner") in (0, 1):
+            flipped["winner"] = 1 - set_["winner"]
+        return flipped
+
+    def _SwapPlayerSets(self, kind):
+        """Move each player's `kind` (last_sets / history_sets) to the side
+        they are on now. The teams that have theirs; the others' stay as
+        they are. Caller holds StateManager.lock."""
+        moved = {}
+        for team, was in ((1, 2), (2, 1)):
+            answer = StatsService._answers.pop(
+                (self.scoreboardNumber, kind, was), None)
+            sets = StateManager.Get(f"{self.prefix}.{kind}.{was}")
+            if (self._StillGood(answer, (self.PlayerId(team),))
+                    and isinstance(sets, dict)):
+                moved[team] = (answer, sets)
+        for team, (answer, sets) in moved.items():
+            # A copy: with only one side moved, the other keeps its own.
+            StateManager.SetIfChanged(
+                f"{self.prefix}.{kind}.{team}", deep_clone(sets))
+            StatsService._answers[
+                (self.scoreboardNumber, kind, team)] = answer
+        return set(moved)
+
+    def _StillGood(self, answer, ids):
+        """Whether a request for `ids` made now would ask what `answer` (an
+        _Answered note, or None) was the answer to, not long ago."""
+        return (answer is not None
+                and self._SameId(answer.ids, ids)
+                and self._SameId(answer.asked.videogame, self.VideogameId())
+                and self._SameId(answer.asked.url, self.TournamentUrl())
+                and time.monotonic() - answer.writtenAt <= SWAP_MAX_AGE_SECS)
 
     # ── a load's head-to-head, fetched once ──────────────────────────────
 
@@ -321,16 +472,16 @@ class StatsService:
         depth = getattr(StatsService._deferred, "depth", None)
         return bool(depth) and depth.get(self.scoreboardNumber, 0) > 0
 
-    def _FetchDeferredRecentSets(self, request, generation):
+    def _FetchDeferredRecentSets(self, request, asked):
         try:
             with StateManager.lock:
                 key = (self.scoreboardNumber, self.RECENT_SETS, None)
-                latest = StatsService._generations.get(key) == generation
+                latest = StatsService._generations.get(key) == asked.number
             fetcher = StatsService.fetcher
             if not latest or fetcher is None:
                 return
             fetcher.RecentSets(
-                *request, self._Answer(self.RECENT_SETS, None, generation,
+                *request, self._Answer(self.RECENT_SETS, None, asked,
                                        request[:2], self.UpdateRecentSets))
         except Exception:
             # As RefreshQuietly: the load is done, the failure is logged.
@@ -341,32 +492,44 @@ class StatsService:
     # ── request numbers ──────────────────────────────────────────────────
 
     def _Ask(self, kind, team):
-        """Number a new request for `kind` (/ `team`). Caller holds
+        """Number a new request for `kind` (/ `team`): an _Asked. What was
+        answered before is no longer what is wanted. Caller holds
         StateManager.lock."""
-        key = (self.scoreboardNumber, kind, team)
-        generation = next(StatsService._counter)
-        StatsService._generations[key] = generation
-        return generation
+        self._Forget(kind, team)
+        asked = _Asked(next(StatsService._counter), self.VideogameId(),
+                       self.TournamentUrl())
+        StatsService._generations[
+            (self.scoreboardNumber, kind, team)] = asked.number
+        return asked
 
-    def _Answer(self, kind, team, generation, ids, update):
+    def _Forget(self, kind, team):
+        """Drop the note of what `kind` (/ `team`) holds: a swap asks for it
+        again. Caller holds StateManager.lock."""
+        StatsService._answers.pop((self.scoreboardNumber, kind, team), None)
+
+    def _Answer(self, kind, team, asked, ids, update):
         """The callback a fetch answers into: `update(data)`, if the request
         is still the latest one and the slots still hold `ids` (the team's
-        player, or both sides' for the head-to-head)."""
+        player, or both sides' for the head-to-head). What it wrote is
+        noted for SwapSides when the provider says its requests were
+        answered (``answered``; Hivee's answers do not say)."""
         key = (self.scoreboardNumber, kind, team)
 
         def onResult(data):
             with StateManager.lock:
-                latest = StatsService._generations.get(key) == generation
+                latest = StatsService._generations.get(key) == asked.number
                 holds = [self.PlayerId(team)] if team is not None \
                     else [self.PlayerId(1), self.PlayerId(2)]
-                if not (latest and all(self._SameId(held, asked)
-                                       for held, asked in zip(holds, ids))):
+                if not (latest and all(self._SameId(held, id_)
+                                       for held, id_ in zip(holds, ids))):
                     logger.debug(
                         f"Stats: {self.prefix} {kind}"
                         f"{'' if team is None else f' (team {team})'}: "
                         "dropped an answer for a superseded request")
                     return
-                update(data)
+                if update(data) and data.get("answered") is True:
+                    StatsService._answers[key] = _Answered(
+                        tuple(ids), asked, time.monotonic())
         return onResult
 
     # ── recent sets (head to head) ───────────────────────────────────────
@@ -393,7 +556,7 @@ class StatsService:
         startGG = self._IsStartGG()
         with StateManager.lock:
             request = self.RecentSetsRequest() if startGG else None
-            generation = self._Ask(self.RECENT_SETS, None)
+            asked = self._Ask(self.RECENT_SETS, None)
             deferring = self._Deferring()
             if request is None:
                 if deferring:
@@ -406,10 +569,10 @@ class StatsService:
         if deferring:
             # Fetched at the end of the load (DeferredHeadToHead).
             StatsService._deferred.pending[self.scoreboardNumber] = (
-                request, generation)
+                request, asked)
             return
         StatsService.fetcher.RecentSets(
-            *request, self._Answer(self.RECENT_SETS, None, generation,
+            *request, self._Answer(self.RECENT_SETS, None, asked,
                                    request[:2], self.UpdateRecentSets))
 
     # The loading / cleared writes below are skipped when the value is
@@ -423,24 +586,32 @@ class StatsService:
         StateManager.SetIfChanged(f"{self.prefix}.recent_sets",
                                   {"state": "loading", "sets": []})
 
+    # A clear forgets the note too, whoever asks for it (NextMatchService
+    # clears without asking): "no sets" is then not the players' answer.
+
     def ClearRecentSets(self):
-        StateManager.SetIfChanged(f"{self.prefix}.recent_sets",
-                                  {"state": "done", "sets": []})
+        with StateManager.lock:
+            self._Forget(self.RECENT_SETS, None)
+            StateManager.SetIfChanged(f"{self.prefix}.recent_sets",
+                                      {"state": "done", "sets": []})
 
     def UpdateRecentSets(self, data):
         """Publish a head-to-head result, unless a newer one already landed.
+        True if it was written.
 
         The request timestamp is the older guard (from before the requests
         were numbered) and stays: it is what the provider's answer carries.
         """
         lastUpdateTime = StateManager.Get(
             f"{self.prefix}.recent_sets.request_time", 0)
-        if data.get("request_time", 0) > lastUpdateTime:
-            StateManager.Set(f"{self.prefix}.recent_sets", {
-                "state": "done",
-                "sets": data.get("sets"),
-                "request_time": data.get("request_time"),
-            })
+        if data.get("request_time", 0) <= lastUpdateTime:
+            return False
+        StateManager.Set(f"{self.prefix}.recent_sets", {
+            "state": "done",
+            "sets": data.get("sets"),
+            "request_time": data.get("request_time"),
+        })
+        return True
 
     # ── last sets (per player) ───────────────────────────────────────────
 
@@ -450,7 +621,7 @@ class StatsService:
         with StateManager.lock:
             # Numbered even when nothing is fetched: an answer still in
             # flight for an earlier request is superseded all the same.
-            generation = self._Ask(self.LAST_SETS, team)
+            asked = self._Ask(self.LAST_SETS, team)
             if not self.IsSingles():
                 return
             playerId = self.PlayerId(team)
@@ -460,15 +631,18 @@ class StatsService:
         fetcher = StatsService.fetcher
         if playerId and fetcher is not None:
             fetcher.LastSets(playerId, team, self._Answer(
-                self.LAST_SETS, team, generation, [playerId],
+                self.LAST_SETS, team, asked, [playerId],
                 self.UpdateLastSets))
 
     def ClearLastSets(self, playerNumber):
         # Unchanged is not written (see MarkRecentSetsLoading).
-        StateManager.SetIfChanged(
-            f"{self.prefix}.last_sets.{playerNumber}", {})
+        with StateManager.lock:
+            self._Forget(self.LAST_SETS, int(playerNumber))
+            StateManager.SetIfChanged(
+                f"{self.prefix}.last_sets.{playerNumber}", {})
 
     def UpdateLastSets(self, data):
+        """Publish a player's last sets. True: they are always written."""
         playerNumber = data.get("playerNumber")
         with StateManager.SaveBlock():
             # Reset first so sets from the previous player don't linger when
@@ -489,6 +663,7 @@ class StatsService:
                         "oponent_team": set_.get("player2_team"),
                         "oponent_name": set_.get("player2_name"),
                     })
+        return True
 
     # ── placement history (per player) ───────────────────────────────────
 
@@ -496,7 +671,7 @@ class StatsService:
         startGG = self._IsStartGG()
         with StateManager.lock:
             # Numbered even when nothing is fetched (see _RefreshLastSets).
-            generation = self._Ask(self.HISTORY_SETS, team)
+            asked = self._Ask(self.HISTORY_SETS, team)
             if not (startGG and self.IsSingles()):
                 return
             playerId = self.PlayerId(team)
@@ -504,16 +679,19 @@ class StatsService:
                 self.ClearHistorySets(team)
                 return
         StatsService.fetcher.HistorySets(
-            playerId, team, self.VideogameId(), self._Answer(
-                self.HISTORY_SETS, team, generation, [playerId],
+            playerId, team, asked.videogame, self._Answer(
+                self.HISTORY_SETS, team, asked, [playerId],
                 self.UpdateHistorySets))
 
     def ClearHistorySets(self, playerNumber):
         # Unchanged is not written (see MarkRecentSetsLoading).
-        StateManager.SetIfChanged(
-            f"{self.prefix}.history_sets.{playerNumber}", {})
+        with StateManager.lock:
+            self._Forget(self.HISTORY_SETS, int(playerNumber))
+            StateManager.SetIfChanged(
+                f"{self.prefix}.history_sets.{playerNumber}", {})
 
     def UpdateHistorySets(self, data):
+        """Publish a player's placements. True: they are always written."""
         playerNumber = data.get("playerNumber")
         with StateManager.SaveBlock():
             # Same stale-key reset as UpdateLastSets.
@@ -531,6 +709,7 @@ class StatsService:
                         "event_date_day": day,
                         "event_date_year": year,
                     })
+        return True
 
     # ── upset factor ─────────────────────────────────────────────────────
 

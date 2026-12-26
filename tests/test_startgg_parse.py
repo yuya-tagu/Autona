@@ -2216,7 +2216,7 @@ class TestRecentSets:
         def worker(id1, id2, page, videogame, inverted, progress_callback,
                    cancel_event):
             asked.append((id1, id2, page, inverted, _onFanout()))
-            return found.get((inverted, page), [])
+            return found.get((inverted, page), []), True
 
         provider = _make_provider()
         provider.GetRecentSetsWorker = worker
@@ -2230,7 +2230,7 @@ class TestRecentSets:
             {"id": "A", "timestamp": 300, "seen": "first"},
             {"id": "C", "timestamp": 200, "seen": "second"},
             {"id": "B", "timestamp": 100, "seen": "second"},
-        ]}]
+        ], "answered": True}]
         assert mapped == [(10, provider._request_timeout_secs)]
         assert sorted(asked) == sorted(
             [(["1", "10"], ["2", "20"], page, False, True)
@@ -2251,10 +2251,10 @@ class TestRecentSets:
                    cancel_event):
             if (inverted, page) == (False, 1):
                 gate.wait(WAIT)  # has not answered by the timeout
-                return [{"id": "late", "timestamp": 300}]
+                return [{"id": "late", "timestamp": 300}], True
             if (inverted, page) == (True, 1):
-                return [{"id": "C", "timestamp": 200}]
-            return []
+                return [{"id": "C", "timestamp": 200}], True
+            return [], True
 
         provider = _make_provider()
         provider.GetRecentSetsWorker = worker
@@ -2320,7 +2320,7 @@ class TestNullTolerantParsing:
 
         def worker(id1, id2, page, videogame, inverted, progress_callback,
                    cancel_event):
-            return found.get((inverted, page), [])
+            return found.get((inverted, page), []), True
 
         provider = _make_provider()
         provider.GetRecentSetsWorker = worker
@@ -2364,6 +2364,50 @@ class TestNullTolerantParsing:
         assert rows[0]["tournament_picture"] is None
         assert rows[1]["tournament_picture"] == "http://x/p.png"
         assert errors == []
+
+    @pytest.mark.parametrize("answer, answered", [
+        ({"data": {"player": {"recentStandings": []},
+                   "event": {"sets": {"nodes": []}},
+                   "user": {"events": {"nodes": []}}}}, True),
+        # The retries are spent (or the app is quitting).
+        ({}, False),
+        ({"data": None, "errors": [{"message": "no"}]}, False),
+        # Partial: what is missing reads as "no sets".
+        ({"data": {"player": None, "event": None, "user": None},
+          "errors": [{"message": "query complexity is too high"}]}, False),
+    ], ids=["no sets", "no answer", "refused", "partial"])
+    def test_the_statistics_say_whether_start_gg_answered(
+            self, answer, answered):
+        """All four read as "no sets" / "no standings"; `answered` tells a
+        player with none from a fetch that failed."""
+        provider = _make_provider()
+        provider.url = "https://www.start.gg/tournament/t/event/e"
+        provider.QueryRequests = lambda *a, **k: copy.deepcopy(answer)
+        answers = []
+        callback = types.SimpleNamespace(emit=answers.append)
+
+        provider.GetLastSets(1, "1", callback, None, None)
+        provider.GetPlayerHistoryStandings(1, "1", 1386, callback, None, None)
+        provider.GetRecentSets([1, 10], [2, 20], 1386, callback, 7, None,
+                               None)
+
+        assert answers == [
+            {"playerNumber": "1", "last_sets": [], "answered": answered},
+            {"playerNumber": "1", "history_sets": [], "answered": answered},
+            {"sets": [], "request_time": 7, "answered": answered}]
+
+    def test_one_failed_page_is_a_head_to_head_not_answered(self):
+        provider = _make_provider()
+        provider.QueryRequests = lambda *a, **k: (
+            {} if k["jsonParams"]["variables"]["page"] == 3
+            else {"data": {"user": {"events": {"nodes": []}}}})
+        answers = []
+
+        provider.GetRecentSets(
+            [1, 10], [2, 20], 1386,
+            types.SimpleNamespace(emit=answers.append), 7, None, None)
+
+        assert answers == [{"sets": [], "request_time": 7, "answered": False}]
 
     def test_phase_group_with_a_seed_without_seednum(self):
         def seed(num, name):

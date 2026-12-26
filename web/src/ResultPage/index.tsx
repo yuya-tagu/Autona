@@ -117,6 +117,7 @@ export const LIVE_CONTRACT = 2;
 export const READ_DEBOUNCE_MS = 100;
 
 const FEATURE = "result";
+const NO_SLOTS: readonly number[] = [];
 const X_POST_URL = "https://twitter.com/intent/tweet?text=";
 
 interface Envelope<T> {
@@ -239,20 +240,37 @@ function drawnCountry(value: unknown) {
     return fields(value).code ?? null;
 }
 
-// Every player on the boards with their characters and country: what core
-// lends a row without one (ResultService._FromScoreboard /
-// _CountryFromScoreboard).
+// A name as core compares it with another (ResultService._ScoreboardPlayers).
+function comparedName(value: unknown): string {
+    return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+// The players on the boards a row is named after, with their characters and
+// country: what core lends a row without one (ResultService._FromScoreboard /
+// _CountryFromScoreboard, by the name alone). The others change nothing of
+// the result, so that a set loaded with none of them reads nothing again. A
+// row that has a character of its own is not told apart: core does not count
+// one of another game.
 function scoreboardPlayers(state: ReduxState) {
-    return Object.values(fields(root(state).score)).map((board) => {
+    const data = root(state);
+    const named = new Set(
+        [...rowsOf(data.result_players), ...rowsOf(data.result_teams)]
+            .flatMap(({row, members}) => [row, ...members])
+            .map(({name}) => comparedName(name)));
+    named.delete("");
+    if (named.size === 0) {
+        return [];
+    }
+    return Object.values(fields(data.score)).map((board) => {
         const teams = fields(fields(board).team);
         return ["1", "2"].map((team) =>
-            Object.values(fields(fields(teams[team]).player)).map((value) => {
-                const player = fields(value);
-                return [player.name,
-                        Object.values(fields(player.character))
-                            .map(drawnCharacter),
-                        drawnCountry(player.country)];
-            }));
+            Object.values(fields(fields(teams[team]).player))
+                .map(fields)
+                .filter((player) => named.has(comparedName(player.name)))
+                .map((player) => [player.name,
+                                  Object.values(fields(player.character))
+                                      .map(drawnCharacter),
+                                  drawnCountry(player.country)]));
     });
 }
 
@@ -498,9 +516,10 @@ function ResultContent() {
     const [importNote, setImportNote] = React.useState<
         {severity: "success" | "error" | "info"; text: string} | null>(null);
     const [confirmingImport, setConfirmingImport] = React.useState(false);
-    // A move awaits its answer and the read after it: until then a card may not
-    // hold the row it says, and its fields are not to be edited.
-    const [settling, setSettling] = React.useState(false);
+    // A move awaits its answer and the read after it: until then the cards of
+    // these slots may not hold the row they say, and their fields are not to be
+    // edited.
+    const [settling, setSettling] = React.useState(NO_SLOTS);
     // Bumped to read the layouts again (a new design, the live preview's
     // reload): the catalog alone.
     const [packageReads, setPackageReads] = React.useState(0);
@@ -681,13 +700,13 @@ function ResultContent() {
             if (mounted.current && writesStarted.current === since
                     && writesEnded.current === since) {
                 apply(body.data);
-                setSettling(false);
+                setSettling(NO_SLOTS);
             }
         }, (error) => {
             console.error(error);
             // Not left waiting for a read that did not come.
             if (writesStarted.current === writesEnded.current) {
-                setSettling(false);
+                setSettling(NO_SLOTS);
             }
         }).finally(() => {
             reading.current = false;
@@ -1093,11 +1112,21 @@ function ResultContent() {
     const reorder = React.useCallback((order: number[]) => {
         // What is being typed goes to the row it was typed into, ahead of it.
         leaveField();
-        setSettling(true);
+        // Only the slots the move writes something else to stop: another row,
+        // or another rank (it ranks them all by their place). An edit of the
+        // others is sent after the move, to the same slot. A move made before
+        // the last one is read adds its own.
+        const shown = kind === "teams" ? description?.teams
+                                       : description?.players;
+        setSettling((before) => [...new Set([
+            ...before,
+            ...order.map((_from, place) => place + 1).filter((slot) =>
+                order[slot - 1] !== slot
+                    || shown?.[slot - 1]?.rank !== slot)])]);
         writeRows(() => apiPost("/api/v1/result:reorder", {kind, order},
                                 WRITE_OPTIONS))
             .catch(() => undefined);
-    }, [writeRows, kind]);
+    }, [writeRows, kind, description]);
 
     const clear = React.useCallback(() => {
         setNoData(false);

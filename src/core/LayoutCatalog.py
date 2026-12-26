@@ -96,7 +96,9 @@ import json
 import os
 import subprocess
 import sys
+import stat
 import threading
+import time
 from collections import Counter
 
 from loguru import logger
@@ -350,7 +352,9 @@ def Scan(kinds=None, root=None, locale=None):
 def Templates(kind, root=None, locale=None):
     """The template packages of ``kind`` (one of TEMPLATE_KINDS) by id, in
     the order they are listed: what the result's and the thumbnail's services
-    and renderers draw from (ADR-007 D1). Read now, every call."""
+    and renderers draw from (ADR-007 D1). The folders as they are now, every
+    call (a settings.json read a moment ago and not changed since is not
+    opened again)."""
     return {entry["id"]: entry for entry in Layouts([kind], root, locale)}
 
 
@@ -998,9 +1002,13 @@ def _MetadataBlock(name, directory):
     None otherwise: what the folder is not listed for, if nothing else
     lists it."""
     path = os.path.join(directory, SETTINGS_FILE)
-    if not os.path.isfile(path):
+    try:
+        status = os.stat(path)
+    except (OSError, ValueError):
         return None, None
-    settings, error = _ReadJsonOrError(path)
+    if not stat.S_ISREG(status.st_mode):
+        return None, None
+    settings, error = _ReadSettings(path, status)
     if error is not None:
         return None, (UNLISTED_BAD_SETTINGS, error)
     if not isinstance(settings, dict):
@@ -1054,6 +1062,45 @@ def _Text(value):
     if isinstance(value, str) and value.strip():
         return value.strip()
     return None
+
+
+# _ReadSettings' answers: the settings.json's path -> (its (size, modification
+# time), when it was read (time.monotonic), what it holds). The folders are
+# listed again at every call (Scan), by the services several times for one
+# edit on a page: those share one reading. Not to be written to. Any thread
+# asks.
+_SETTINGS_KEPT = 256
+# Not longer: an editor may change a file and leave its time as it was
+# (docs/development/pitfalls.md #12).
+_SETTINGS_KEPT_SECS = 10
+_settings = {}
+_settingsLock = threading.Lock()
+# A file modified this recently is read each time: another change within the
+# file system's clock tick (2 s on exFAT) and of the same size would show the
+# same (size, modification time).
+_SETTINGS_SETTLED_SECS = 5
+
+
+def _ReadSettings(path, status):
+    """_ReadJsonOrError of a folder's settings.json, not read again for
+    _SETTINGS_KEPT_SECS while it is the same file by its `status` (an os.stat
+    taken now). One that could not be read is tried, and logged, every
+    time."""
+    key = os.path.normcase(os.path.abspath(path))
+    stamp = (status.st_size, status.st_mtime_ns)
+    with _settingsLock:
+        known = _settings.get(key)
+    now = time.monotonic()
+    if known is not None and known[0] == stamp \
+            and now - known[1] < _SETTINGS_KEPT_SECS:
+        return known[2], None
+    settings, error = _ReadJsonOrError(path)
+    if error is None and time.time() - status.st_mtime > _SETTINGS_SETTLED_SECS:
+        with _settingsLock:
+            if len(_settings) >= _SETTINGS_KEPT:
+                _settings.clear()
+            _settings[key] = (stamp, now, settings)
+    return settings, error
 
 
 def _ReadJson(path):

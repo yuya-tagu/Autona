@@ -113,7 +113,9 @@ paths:
   - Web の `clear_all` は `ResetMatch` → best_of → 人数・キャラ数 → 選手の順（チーム名を残し、人数が mains を決める順を保つ）。`ClearBoard` は v1 の `:reset-all`
   - スワップはスロットを**キー単位**で入れ替え、各 dict 内のキーの位置を保つ（delta のキー順。pin: `tests/test_board_operations.py` と
     `tests/fixtures/board_operations/key_order.json`）。`score.{n}.teamsSwapped` の正本は state
-  - id が変わったチームの統計の取り直しは操作が出す（`StatsService.TeamsChanged`）
+  - id が変わったチームの統計の取り直しは操作が出す（`StatsService.TeamsChanged`）。`SwapTeams` だけは、取得済みの答えを state の中で
+    左右入れ替え（`StatsService.SwapSides`。1 対 1・同じゲームと大会・書いてから 5 分以内・`answered` 付きの答えだけ）、残りだけを
+    取り直す（`RefreshLater`）
 - `score.{n}.team.{t}.score` の書き手は `AutonaActions` と `SetLoadService.ApplyScores` だけ。手入力は v1 の `score:set` = `SetScore`
   （pin: `tests/test_score_typing.py`）。スコアを書いたら同じロックと save cycle の中で `AutonaActions._FollowGameWinners` を呼び、
   取得順 `score.{n}.game_winners` を合わせる（pin: `tests/test_actions.py`）

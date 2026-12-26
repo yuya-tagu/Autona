@@ -369,8 +369,8 @@ def drain_tasks(timeout=TASKS_TIMEOUT_SECS):
 @pytest.fixture(autouse=True)
 def _freshStatistics():
     """Every test starts with the statistics' class state empty: the request
-    numbers and the queued team refreshes (StatsService, ADR-005 S3e-5) are
-    process-wide, and a refresh left queued by one test -- its Later never
+    numbers, the notes of what was answered and the queued refreshes
+    (StatsService, ADR-005 S3e-5) are process-wide, and a refresh left queued by one test -- its Later never
     delivered -- would swallow the next one's on that board. The fetcher
     bootstrap registered stays. The numbers come from one counter, so an
     answer still in flight from an earlier test never passes for a new
@@ -386,6 +386,7 @@ def _freshStatistics():
         with StatsService._queueLock:
             StatsService._queuedTeams.clear()
         StatsService._generations.clear()
+        StatsService._answers.clear()
 
     reset()
     yield

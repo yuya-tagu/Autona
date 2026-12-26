@@ -260,8 +260,9 @@ Start.gg の `fullRoundText`（"Winners Round 1" 等）を `AutonaLocaleHelper.m
 - `_GetMatchTasks` + `_GetMatchNewApi` は `TaskExecutor` の fan-out レーンで並列実行（`map_fanout`）
 - `GetRecentSetsWorker` は 5 ページ × 2 方向 = **10 本並列**（fan-out レーン）。答えなかったページが 1 つでもあれば対戦履歴は**答えない**（一部だけのリストを全体として出さない。統計は依頼時の「読み込み中」のまま、次の更新で取り直す）
 - `GetMatches` の 2 ページ目以降は 1 回の取得につき同時 4 本まで（`_SETS_FETCH_WORKERS`）。セットが取れなかったページ（例外を出した・取り消された・中身が無い）は、呼び出し元のスレッドで 1 回だけ順に取り直す（締め切りは無い）
+- `GetEntrantsWorker` の 2 ページ目以降は同時 3 本まで（`_ENTRANTS_FETCH_WORKERS`。大会の読み込み直後にセット一覧と重なっても、レーンに 1 本残す）。取れなかったページは `GetMatches` と同じく 1 回だけ順に取り直し、それでも取れなければそのページの参加者だけが欠ける
 - `map_fanout` の締め切りは 1 本ごとに**走り始めてから** `_request_timeout_secs`（20 秒）。fan-out レーン（8 本を全取得で共有）の待ち時間は数えない。全体の上限はその 3 倍（60 秒、`TaskExecutor.FANOUT_CAP_FACTOR`）で、上限までに始まらなかったものは取り消す
-- `TaskExecutor.instance` が無い（`bootstrap_core()` 前）と、この 3 つはリクエストを出す前に `RuntimeError` で失敗する（空の結果を黙って返さない）
+- `TaskExecutor.instance` が無い（`bootstrap_core()` 前）と、この 4 つはリクエストを出す前に `RuntimeError` で失敗する（空の結果を黙って返さない）
 - ステーションの後続セットは取得しない（ADR-005 S3f-3 で `FutureSetQuery` ごと削除。表示する箇所が無かった）
 
 → 多くの並列リクエストを発行する箇所では Start.gg 側のレート制限に注意。

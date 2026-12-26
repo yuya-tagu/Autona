@@ -20,6 +20,7 @@ this catalog, so what is pinned here is what every one of them shows:
 """
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -430,6 +431,100 @@ def test_any_error_reading_one_file_skips_only_that_file(
     assert ids(LayoutCatalog.Layouts(root=layoutRoot)) == ["custom/fine"]
     assert any("something nobody planned for" in line
                for line in loggedWarnings)
+
+
+def _reads(monkeypatch):
+    """The settings.json files opened from here on, by folder name."""
+    opened = []
+    real = LayoutCatalog._ReadJsonOrError
+
+    def reading(path):
+        opened.append(os.path.basename(os.path.dirname(path)))
+        return real(path)
+
+    monkeypatch.setattr(LayoutCatalog, "_ReadJsonOrError", reading)
+    return opened
+
+
+def _aged(directory, seconds):
+    """The folder's settings.json as if last changed `seconds` ago."""
+    path = directory / "settings.json"
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def test_a_settings_file_read_a_moment_ago_is_not_read_again(
+        layoutRoot, monkeypatch):
+    dark = builtin(layoutRoot, "a_dark",
+                   {"kind": "scoreboard", "displayName": "Dark"})
+    light = builtin(layoutRoot, "a_light",
+                    {"kind": "scoreboard", "displayName": "Light"})
+    for directory in (dark, light):
+        _aged(directory, 60)
+    opened = _reads(monkeypatch)
+
+    def names():
+        return [entry["displayName"]
+                for entry in LayoutCatalog.Layouts(root=layoutRoot)]
+
+    assert names() == ["Dark", "Light"]
+    assert opened == ["a_dark", "a_light"]
+    assert names() == ["Dark", "Light"]
+    assert opened == ["a_dark", "a_light"]
+
+    # Changed (the same length): that one only.
+    (dark / "settings.json").write_text(
+        (dark / "settings.json").read_text(encoding="utf-8")
+        .replace("Dark", "Dusk"), encoding="utf-8")
+    _aged(dark, 30)
+    assert names() == ["Dusk", "Light"]
+    assert opened == ["a_dark", "a_light", "a_dark"]
+
+    # After a while whatever its time says: an editor may keep it.
+    now = time.monotonic()
+    monkeypatch.setattr(LayoutCatalog.time, "monotonic",
+                        lambda: now + LayoutCatalog._SETTINGS_KEPT_SECS + 1)
+    assert names() == ["Dusk", "Light"]
+    assert opened == ["a_dark", "a_light", "a_dark", "a_dark", "a_light"]
+
+    # What is beside it is looked at every time, and so is its being there.
+    (light / "index.html").unlink()
+    assert names() == ["Dusk"]
+    (dark / "settings.json").unlink()
+    assert names() == []
+
+
+def test_a_settings_file_just_changed_is_read_every_time(
+        layoutRoot, monkeypatch):
+    """Two changes within the file system's clock tick can leave the same
+    size and time: until the file has settled it is read again."""
+    dark = builtin(layoutRoot, "a_dark",
+                   {"kind": "scoreboard", "displayName": "Dark"})
+    path = dark / "settings.json"
+    status = os.stat(path)
+    assert LayoutCatalog.Layouts(root=layoutRoot)[0]["displayName"] == "Dark"
+
+    path.write_text(path.read_text(encoding="utf-8").replace("Dark", "Dusk"),
+                    encoding="utf-8")
+    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
+
+    assert LayoutCatalog.Layouts(root=layoutRoot)[0]["displayName"] == "Dusk"
+
+
+def test_a_settings_file_that_cannot_be_read_is_tried_again(
+        layoutRoot, monkeypatch):
+    """Locked by the program saving it, say: its file does not change by
+    being let go of."""
+    dark = builtin(layoutRoot, "a_dark",
+                   {"kind": "scoreboard", "displayName": "Dark"})
+    _aged(dark, 60)
+    real = LayoutCatalog._ReadJsonOrError
+    monkeypatch.setattr(LayoutCatalog, "_ReadJsonOrError",
+                        lambda path: (None, "PermissionError: locked"))
+    assert LayoutCatalog.Layouts(root=layoutRoot) == []
+
+    monkeypatch.setattr(LayoutCatalog, "_ReadJsonOrError", real)
+    assert LayoutCatalog.Layouts(root=layoutRoot)[0]["displayName"] == "Dark"
 
 
 # ── entry file ───────────────────────────────────────────────────────────

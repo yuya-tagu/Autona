@@ -638,7 +638,8 @@ const MemoTeamRow = React.memo(TeamRowCard);
 // The rows of the layout shown. A move says where each row goes, by its place
 // and not by what is in it, so that it does not matter whether the page has
 // read the last one yet (POST :reorder), and another can follow at once. The
-// fields say which row they write to, and stop until the rows are read.
+// fields say which row they write to: those of the slots a move changes stop
+// until the rows are read. The other cards are not rendered for a move.
 export function RowsCard({kind, players, teams, characters, countries = null,
                           game, sendPlayer, sendTeam, reorder, notices,
                           settling, importing}: {
@@ -655,8 +656,9 @@ export function RowsCard({kind, players, teams, characters, countries = null,
     // Why a select is disabled (a list not read), told above the rows with
     // the way to read it again.
     notices?: React.ReactNode;
-    // A move awaits its answer and the read after it.
-    settling: boolean;
+    // The slots (from 1) that change by a move that awaits its answer and the
+    // read after it.
+    settling: readonly number[];
     // The standings are on their way, to replace the rows.
     importing: boolean;
 }) {
@@ -733,7 +735,8 @@ export function RowsCard({kind, players, teams, characters, countries = null,
         },
     }), [moveTo]);
 
-    const locked = settling || importing;
+    const locked = (index: number) =>
+        importing || settling.includes(index + 1);
     const rows = kind === "teams"
         ? teams.map((row, index) => (
             <React.Fragment key={row.slot}>
@@ -741,7 +744,7 @@ export function RowsCard({kind, players, teams, characters, countries = null,
                 <MemoTeamRow row={row} index={index} count={count}
                              characters={characters} countries={null}
                              game={game} send={sendTeam}
-                             move={move} drag={drag} locked={locked}
+                             move={move} drag={drag} locked={locked(index)}
                              importing={importing}/>
             </React.Fragment>))
         : players.map((row, index) => (
@@ -751,7 +754,7 @@ export function RowsCard({kind, players, teams, characters, countries = null,
                                characters={characters} countries={countries}
                                game={game}
                                send={sendPlayer} move={move} drag={drag}
-                               locked={locked} importing={importing}/>
+                               locked={locked(index)} importing={importing}/>
             </React.Fragment>));
 
     const title = i18n.t(`result_rows_${kind}`, {count});
