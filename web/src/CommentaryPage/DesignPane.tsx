@@ -95,6 +95,14 @@ export const QUARANTINE_POLL_MS = 250;
 // a slow PC takes to load a layout's dictionary or video.
 export const ALIVE_CHECK_MS = 1000;
 export const HUNG_AFTER_CHECKS = 10;
+// A frame taken out this long after its last sign of life may be one that
+// hangs, hung by the count above or not yet.
+export const SILENT_MS = 1.5 * ALIVE_CHECK_MS;
+// How long the next frame then waits. The process of a hung frame outlives it
+// by the half second the browser gives the page's pagehide / unload listeners
+// (socket.io has some), and a frame of the same origin put in meanwhile joins
+// it, never to load.
+export const HUNG_PROCESS_MS = 1000;
 // How long this window goes unused before its preview rests, and how often
 // that is looked at.
 export const REST_AFTER_MS = 60000;
@@ -275,12 +283,13 @@ function useHung(
 ): boolean {
     const [hung, setHung] = React.useState<string | null>(null);
     const stopped = shown !== null && hung === shown;
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (!origin || shown === null || stopped) {
             return undefined;
         }
         let expected = false;
         let silent = 0;
+        let heard = 0;
         const onMessage = (event: MessageEvent) => {
             if (event.origin !== origin) {
                 return;
@@ -292,6 +301,7 @@ function useHung(
                     : event.source === frame.current?.contentWindow)) {
                 expected = !alive.leaving;
                 silent = 0;
+                heard = performance.now();
             }
         };
         const check = () => {
@@ -307,9 +317,35 @@ function useHung(
         return () => {
             window.removeEventListener("message", onMessage);
             window.clearInterval(checks);
+            // The frame goes with this.
+            const now = performance.now();
+            if (expected && now - heard > SILENT_MS) {
+                framesFrom = now + HUNG_PROCESS_MS;
+            }
         };
     }, [origin, shown, stopped, frame]);
     return stopped;
+}
+
+// From when a frame may be put in (performance.now()). The page's, not the
+// pane's: another page's pane may be the next to frame a design.
+let framesFrom = 0;
+
+// Whether the frame of `shown` may be put in: at once, unless the one before it
+// may have hung.
+function useClear(shown: string | null): boolean {
+    const [clear, setClear] = React.useState<string | null>(null);
+    // After the cleanup of the frame before (useHung), before the paint.
+    React.useLayoutEffect(() => {
+        const wait = framesFrom - performance.now();
+        if (wait <= 0) {
+            setClear(shown);
+            return undefined;
+        }
+        const timer = window.setTimeout(() => setClear(shown), wait);
+        return () => window.clearTimeout(timer);
+    }, [shown]);
+    return shown !== null && clear === shown;
 }
 
 const USES = ["focus", "pointermove", "pointerdown", "keydown"] as const;
@@ -560,7 +596,8 @@ export default function DesignPane({
         origin, shownDocument, designKey, frames, setAutonaKnown);
     const hung = useHung(
         origin, quarantined ? null : shownDocument, designFrame);
-    const framed = Boolean(origin) && !quarantined && !hung;
+    const clear = useClear(shownDocument);
+    const framed = Boolean(origin) && !quarantined && !hung && clear;
     const resting = useRest();
     const notReady = useReadyTimeout(
         shownDocument, framed

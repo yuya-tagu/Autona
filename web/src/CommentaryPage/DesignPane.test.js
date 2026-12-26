@@ -1,11 +1,12 @@
 import React from "react";
-import {act, fireEvent, render, screen, within} from "@testing-library/react";
+import {act, cleanup, fireEvent, render, screen, within} from "@testing-library/react";
 import i18n from "../i18n/config";
 import {BACKEND_PORT} from "../env";
 import DesignPane, {
     ALIVE_CHECK_MS,
     HEALTH_PATH,
     HUNG_AFTER_CHECKS,
+    HUNG_PROCESS_MS,
     PREVIEW_SANDBOX,
     QUARANTINE_POLL_MS,
     REST_AFTER_MS,
@@ -63,6 +64,9 @@ const KIT = {id: "scoreboard_mine", kind: "scoreboard", displayName: "Mine",
 let health;
 // window.focus(): jsdom has none (it says so on the console).
 let focusWindow;
+// The page's clock goes on from test to test: what the pane keeps past its
+// frames (when the next may be put in) is a time of it.
+let clock = 0;
 
 function answer(status, body) {
     return {
@@ -104,6 +108,7 @@ function preview() {
 beforeEach(() => {
     mockSocket.listeners.clear();
     jest.useFakeTimers();
+    jest.advanceTimersByTime(clock);
     focusWindow = jest.spyOn(window, "focus").mockImplementation(() => undefined);
     health = [200, {ok: true, data: {status: "ok", previewPort: PREVIEW_PORT}}];
     if (typeof AbortSignal.timeout !== "function") {
@@ -123,6 +128,7 @@ beforeEach(() => {
 afterEach(() => {
     jest.restoreAllMocks();
     focusWindow.mockRestore();
+    clock = performance.now() + HUNG_PROCESS_MS;
     jest.useRealTimers();
     delete global.fetch;
 });
@@ -984,8 +990,11 @@ test("a design that stopped saying it runs is taken out, and shown again on the 
     fireEvent.click(screen.getByRole("button", {
         name: i18n.t("commentary_preview_show_again")}));
     await settle();
-    expect(frames()).toHaveLength(1);
     expect(notice("commentary_preview_hung")).toBeNull();
+    // Not at once: the process of the one that hung is still there.
+    expect(frames()).toHaveLength(0);
+    await settle(HUNG_PROCESS_MS);
+    expect(frames()).toHaveLength(1);
     // The new document has said nothing yet: nothing is expected of it.
     await settle(HUNG_MS * 2);
     expect(frames()).toHaveLength(1);
@@ -999,10 +1008,41 @@ test("another design is shown after one that hung", async () => {
     await settle(HUNG_MS);
     expect(frames()).toHaveLength(0);
 
+    await settle(HUNG_PROCESS_MS);
     rerender(<Pane design={PLAIN}/>);
     await settle();
     expect(frames()[0].getAttribute("src")).toContain("scoreboard_plain");
     expect(notice("commentary_preview_hung")).toBeNull();
+});
+
+test("the design after one gone silent waits, in another page's pane too", async () => {
+    focusOf(true);
+    const {rerender, unmount} = render(<Pane/>);
+    await settle();
+    // Silent, not yet long enough to be told hung.
+    post(frames()[0].contentWindow, ALIVE);
+    await settle(ALIVE_CHECK_MS * 3);
+    rerender(<Pane design={PLAIN}/>);
+    await settle();
+    expect(frames()).toHaveLength(0);
+    await settle(HUNG_PROCESS_MS);
+    expect(frames()).toHaveLength(1);
+
+    post(frames()[0].contentWindow, ALIVE);
+    await settle(ALIVE_CHECK_MS * 3);
+    unmount();
+    render(<Pane/>);
+    await settle();
+    expect(frames()).toHaveLength(0);
+    await settle(HUNG_PROCESS_MS);
+    expect(frames()).toHaveLength(1);
+
+    // After one that ran to the end, at once.
+    post(frames()[0].contentWindow, ALIVE);
+    cleanup();
+    render(<Pane design={PLAIN}/>);
+    await settle();
+    expect(frames()).toHaveLength(1);
 });
 
 test.each([
@@ -1101,7 +1141,7 @@ test.each([
     expect(notice(note)).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", {name: i18n.t("layout_reload")}));
-    await settle();
+    await settle(HUNG_PROCESS_MS);
     expect(frames()).toHaveLength(1);
 });
 

@@ -57,6 +57,20 @@ test("a design that never ends stops its preview, not the page", async ({page, r
     await request.patch(serverUrl("/api/v1/commentary/1"), {data: {name: ""}});
 });
 
+// The process of a frame that hangs outlives it for a moment, and would take
+// the next frame of the origin with it.
+test("the next page's preview loads right after a design that hangs", async ({page, request}) => {
+    await serveDesign(page, request, "setTimeout(() => { for (;;) {} }, 1500);");
+    await page.goto(serverUrl("/web/app/commentary"));
+    await expect(preview(page)).toBeVisible();
+    await page.waitForTimeout(4500);
+    // Not hung by the count yet. The app's own way to another page: no reload.
+    await page.evaluate(() => (window as any).autonaPanelShell.navigate("board"));
+    await expect(page).toHaveURL(/\/web\/app\/board/);
+    await expect.poll(() => page.frameLocator('iframe[title="Preview"]').locator("body")
+        .evaluate(() => (window as any).tshSocket?.connected === true)).toBe(true);
+});
+
 test("a design that clears every timer or goes to another page is not one that hangs", async ({page, request}) => {
     test.setTimeout(60000);
     // The second page is on this page's own origin: without the guard.
