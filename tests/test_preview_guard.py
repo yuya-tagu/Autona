@@ -26,6 +26,9 @@ TAG = b'<script src="/layout/include/preview_guard.js"></script>'
      b"\xef\xbb\xbf<!doctype html>\n<html lang=ja>\n" + TAG
      + b"<body><header>"),
     (b"<script>1</script>", TAG + b"<script>1</script>"),
+    # Not the page's head either: a string of its script.
+    (b"<!doctype html><script>w('<html><head>')</script>",
+     b"<!doctype html>" + TAG + b"<script>w('<html><head>')</script>"),
     (b"", TAG),
 ])
 def test_the_script_is_the_first_of_the_page(page, expected):

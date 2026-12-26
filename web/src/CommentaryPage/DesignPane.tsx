@@ -53,10 +53,11 @@ import {
 // (the preview listener's Origin-Agent-Cluster), so a script that never ends
 // stops the frame alone. What it still costs the PC is held down here: a
 // frame that stopped saying it runs (preview_guard.js, every second) is taken
-// out with a note and a button (`useHung`), and the frame rests -- is taken
-// out -- while nobody uses this window, behind OBS or a game, until it is used
-// again (`useRest`). The guard also halves the rate of the layout's
-// requestAnimationFrame.
+// out with a note and a button (`useHung`), and the frame rests -- is hidden,
+// which ends its drawing -- while nobody uses this window, behind OBS or a
+// game, until it is used again (`useRest`). On the desktop every frame a layout
+// draws redraws the whole window. Its animations are not slowed: a layout that
+// moves by the frame would look unlike it does in OBS.
 //
 // The check of a layout (ADR-008 D3 / L3): a layout on autona.js posts its
 // errors and "autona:ready" to the page around its frame. The pane takes a
@@ -281,12 +282,14 @@ function useHung(
         let expected = false;
         let silent = 0;
         const onMessage = (event: MessageEvent) => {
-            if (event.origin !== origin || event.source === null
-                    || event.source !== frame.current?.contentWindow) {
+            if (event.origin !== origin) {
                 return;
             }
             const alive = parseAliveMessage(event.data);
-            if (alive !== null) {
+            // The last word of a document that is gone comes with no source.
+            // It only ends the watch, until the next sign of life.
+            if (alive !== null && (event.source === null ? alive.leaving
+                    : event.source === frame.current?.contentWindow)) {
                 expected = !alive.leaving;
                 silent = 0;
             }
@@ -312,22 +315,20 @@ function useHung(
 const USES = ["focus", "pointermove", "pointerdown", "keydown"] as const;
 
 // Whether the preview rests: this window has had neither the focus nor the
-// pointer for REST_AFTER_MS. And how many times it came back, each a new
-// document.
-function useRest(): {resting: boolean; returns: number} {
-    const [state, setState] = React.useState({resting: false, returns: 0});
+// pointer for REST_AFTER_MS.
+function useRest(): boolean {
+    const [resting, setResting] = React.useState(false);
     React.useEffect(() => {
         let used = performance.now();
         const use = () => {
             used = performance.now();
-            setState((now) => now.resting
-                ? {resting: false, returns: now.returns + 1} : now);
+            setResting(false);
         };
         const check = () => {
             if (document.hasFocus()) {
                 used = performance.now();
             } else if (performance.now() - used >= REST_AFTER_MS) {
-                setState((now) => now.resting ? now : {...now, resting: true});
+                setResting(true);
             }
         };
         USES.forEach((name) => window.addEventListener(name, use));
@@ -337,7 +338,7 @@ function useRest(): {resting: boolean; returns: number} {
             window.clearInterval(checks);
         };
     }, []);
-    return state;
+    return resting;
 }
 
 // The design's frame: 1920x1080 (a template's at its size), scaled.
@@ -549,18 +550,18 @@ export default function DesignPane({
             : onAutona && sample
                 ? `?autonaSample=${encodeURIComponent(sample)}` : "")
         : null;
-    const {resting, returns} = useRest();
     // The document the frames show: a new one is watched afresh.
     const documentKey = page !== null
-        ? `${page}#${reloadKey ?? 0}.${previews}.${returns}` : null;
+        ? `${page}#${reloadKey ?? 0}.${previews}` : null;
     const shownDocument = useShownDocument(documentKey);
     const quarantined = useQuarantine(
         frame, origin ? documentKey : null);
     const [report, restartCheck] = useLayoutCheck(
         origin, shownDocument, designKey, frames, setAutonaKnown);
     const hung = useHung(
-        origin, resting || quarantined ? null : shownDocument, designFrame);
-    const framed = Boolean(origin) && !quarantined && !hung && !resting;
+        origin, quarantined ? null : shownDocument, designFrame);
+    const framed = Boolean(origin) && !quarantined && !hung;
+    const resting = useRest();
     const notReady = useReadyTimeout(
         shownDocument, framed
             && (onAutona || (renders && design !== null)),
@@ -646,7 +647,10 @@ export default function DesignPane({
                     src={`${origin}${page}`}
                     sandbox={PREVIEW_SANDBOX}
                     tabIndex={-1}
-                    sx={frameSx(scale, width, height)}
+                    // Hidden, its layout goes on (texts are still measured)
+                    // but nothing of it is drawn; back, it is as it was.
+                    sx={{...frameSx(scale, width, height),
+                         visibility: resting ? "hidden" : "visible"}}
                 />
             )}
             {note && (
@@ -745,7 +749,8 @@ export default function DesignPane({
             )}
             {design && (
                 <LayoutCheckPanel design={design} report={report}
-                                  notReady={notReady} drawing={drawing}/>
+                                  notReady={notReady} drawing={drawing}
+                                  framed={framed}/>
             )}
             {preview && fit ? (
                 <Box

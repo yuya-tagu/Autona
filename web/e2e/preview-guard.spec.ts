@@ -57,28 +57,21 @@ test("a design that never ends stops its preview, not the page", async ({page, r
     await request.patch(serverUrl("/api/v1/commentary/1"), {data: {name: ""}});
 });
 
-test("a design's animation frames run at about half the rate, in order", async ({page, request}) => {
-    await serveDesign(page, request, `
-        window.seen = [];
-        window.frames30 = 0;
-        requestAnimationFrame(() => {
-            window.seen.push("a");
-            cancelAnimationFrame(second);
-            setTimeout(() => window.seen.push("later"), 0);
-        });
-        const second = requestAnimationFrame(() => window.seen.push("cancelled"));
-        requestAnimationFrame(() => window.seen.push("b"));
-        (function count() { window.frames30 += 1; requestAnimationFrame(count); })();`);
-    await page.goto(serverUrl("/web/app/commentary"));
-    const body = page.frameLocator('iframe[title="Preview"]').locator("body");
-    await expect.poll(() => body.evaluate(() => (window as any).seen))
-        .toEqual(["a", "b", "later"]);
-    const counted = await body.evaluate(async () => {
-        const from = (window as any).frames30;
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        return ((window as any).frames30 - from) / 2;
-    });
-    // A slow machine draws fewer.
-    expect(counted).toBeGreaterThan(5);
-    expect(counted).toBeLessThan(40);
+test("a design that clears every timer or goes to another page is not one that hangs", async ({page, request}) => {
+    test.setTimeout(60000);
+    // The second page is on this page's own origin: without the guard.
+    const other = serverUrl("/layout/include/sample/empty.json");
+    for (const script of [
+        "setTimeout(() => { for (let id = 0; id < 9999; id++) { clearTimeout(id); clearInterval(id); } }, 1500);",
+        `setTimeout(() => { location.href = ${JSON.stringify(other)}; }, 1500);`,
+    ]) {
+        await serveDesign(page, request, script);
+        await page.goto(serverUrl("/web/app/commentary"));
+        await expect(preview(page)).toBeVisible();
+        // Longer than a frame that hangs is given.
+        await page.waitForTimeout(14000);
+        await expect(preview(page)).toBeVisible();
+        await page.unrouteAll({behavior: "ignoreErrors"});
+        await keepLocal(page);
+    }
 });

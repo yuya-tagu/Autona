@@ -13,13 +13,13 @@ SCRIPT_PATH = "layout/include/preview_guard.js"
 _TAG = f'<script src="/{SCRIPT_PATH}"></script>'.encode("ascii")
 
 _PAGE_EXTENSIONS = (".html", ".htm")
-# Comments first, so that a tag inside one is not taken for the page's.
-_COMMENT_OR_HEAD = re.compile(rb"<!--.*?-->|(<head(?:\s[^>]*)?>)",
-                              re.IGNORECASE | re.DOTALL)
-# What may stand before the first element: the script goes after it, or the
-# page would lose its doctype (quirks mode, not what OBS draws).
+# What may stand before the first element of the head, whose own tag may be
+# left out: the script goes after it, or the page would lose its doctype
+# (quirks mode, not what OBS draws). Only from the page's start: further on, a
+# "<head>" may be a string of the layout's own script.
 _PROLOGUE = re.compile(
-    rb"(?:\xef\xbb\xbf)?(?:\s+|<!--.*?-->|<!doctype[^>]*>|<html(?:\s[^>]*)?>)*",
+    rb"(?:\xef\xbb\xbf)?(?:\s+|<!--.*?-->|<!doctype[^>]*>|<html(?:\s[^>]*)?>)*"
+    rb"(?:<head(?:\s[^>]*)?>)?",
     re.IGNORECASE | re.DOTALL)
 _UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
 
@@ -39,8 +39,5 @@ def Add(page: bytes) -> bytes:
     when it is UTF-16, which the tag's bytes are not."""
     if page.startswith(_UTF16_MARKS):
         return page
-    at = next((match.end() for match in _COMMENT_OR_HEAD.finditer(page)
-               if match.group(1)), None)
-    if at is None:
-        at = _PROLOGUE.match(page).end()
+    at = _PROLOGUE.match(page).end()
     return page[:at] + _TAG + page[at:]

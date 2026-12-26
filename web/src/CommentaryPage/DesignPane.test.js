@@ -1006,8 +1006,8 @@ test("another design is shown after one that hung", async () => {
 });
 
 test.each([
-    ["left for another page", (frame) => post(
-        frame.contentWindow, {...ALIVE, leaving: true})],
+    // The browser gives the last word of a document that is gone no source.
+    ["left for another page", () => post(null, {...ALIVE, leaving: true})],
     ["out of sight", () => jest.spyOn(document, "visibilityState", "get")
         .mockImplementation(() => "hidden")],
 ])("a silent frame is not hung: %s", async (_why, quiet) => {
@@ -1018,6 +1018,20 @@ test.each([
     quiet(frames()[0]);
     await settle(HUNG_MS * 3);
     expect(frames()).toHaveLength(1);
+});
+
+test("only a last word may come with no source", async () => {
+    focusOf(true);
+    render(<Pane/>);
+    await settle();
+    post(frames()[0].contentWindow, ALIVE);
+    await settle(HUNG_MS - ALIVE_CHECK_MS);
+    // Neither is a sign of life of this frame.
+    post(null, ALIVE);
+    post(null, {...ALIVE, leaving: true}, "http://localhost:1");
+    await settle(ALIVE_CHECK_MS);
+    expect(frames()).toHaveLength(0);
+    expect(notice("commentary_preview_hung")).not.toBeNull();
 });
 
 test.each([
@@ -1044,34 +1058,84 @@ test("the preview rests while the window is not used and comes back with it", as
     await settle(REST_AFTER_MS - REST_CHECK_MS);
     expect(frames()).toEqual([before]);
 
+    expect(before).toBeVisible();
+
     await settle(REST_CHECK_MS * 2);
-    expect(frames()).toHaveLength(0);
+    // Hidden, not taken out: it comes back without being loaded again.
+    expect(frames()).toEqual([before]);
+    expect(before).not.toBeVisible();
+    expect(before).toHaveStyle({visibility: "hidden"});
     expect(notice("commentary_preview_resting")).not.toBeNull();
 
     focus.mockImplementation(() => true);
     fireEvent.focus(window);
     await settle();
-    expect(frames()).toHaveLength(1);
+    expect(frames()).toEqual([before]);
+    expect(before).toBeVisible();
     expect(notice("commentary_preview_resting")).toBeNull();
     await settle(REST_AFTER_MS * 2);
+    expect(before).toBeVisible();
+});
+
+test.each([
+    ["took the focus", "commentary_preview_quarantined", async () => {
+        preview().focus();
+        fireEvent.blur(window);
+    }],
+    ["hung", "commentary_preview_hung", async () => {
+        post(preview().contentWindow, ALIVE);
+        await settle(HUNG_MS);
+    }],
+])("a design taken out as it %s stays out after a rest", async (_why, note, takeOut) => {
+    focusOf(false);
+    render(<Pane onReload={() => undefined}/>);
+    await settle();
+    await takeOut();
+    expect(frames()).toHaveLength(0);
+
+    await settle(REST_AFTER_MS + REST_CHECK_MS);
+    expect(notice(note)).not.toBeNull();
+    fireEvent.pointerMove(window);
+    await settle();
+    expect(frames()).toHaveLength(0);
+    expect(notice(note)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", {name: i18n.t("layout_reload")}));
+    await settle();
     expect(frames()).toHaveLength(1);
 });
 
-test("a template's render is posted again to the frame that came back", async () => {
-    focusOf(false);
+test("a template that hangs as it draws is not said to be drawing", async () => {
+    focusOf(true);
     render(<Live renderPayload={{payload: {n: 1}, serial: 1}}/>);
     await settle();
+    post(preview().contentWindow, ALIVE);
     post(preview().contentWindow, TEMPLATE_READY);
-    await settle(REST_AFTER_MS + REST_CHECK_MS);
-    expect(frames()).toHaveLength(0);
+    await settle();
+    expect(status()).not.toBeNull();
+    await settle(HUNG_MS);
+    expect(notice("commentary_preview_hung")).not.toBeNull();
+    expect(status()).toBeNull();
+});
 
-    fireEvent.pointerMove(window);
+test("a template's render is posted to a frame that rests, once", async () => {
+    focusOf(false);
+    const view = render(<Live renderPayload={{payload: {n: 1}, serial: 1}}/>);
     await settle();
     const frame = preview();
     const posted = jest.spyOn(frame.contentWindow, "postMessage")
         .mockImplementation(() => undefined);
     post(frame.contentWindow, TEMPLATE_READY);
+    await settle(REST_AFTER_MS + REST_CHECK_MS);
+    expect(frame).not.toBeVisible();
+    expect(posted).toHaveBeenCalledTimes(1);
+
+    view.rerender(<Live renderPayload={{payload: {n: 2}, serial: 2}}/>);
     await settle();
-    expect(posted).toHaveBeenCalledWith(
-        {type: "autona:render", serial: 1, payload: {n: 1}}, PREVIEW);
+    expect(posted).toHaveBeenLastCalledWith(
+        {type: "autona:render", serial: 2, payload: {n: 2}}, PREVIEW);
+    fireEvent.pointerMove(window);
+    await settle();
+    expect(frame).toBeVisible();
+    expect(posted).toHaveBeenCalledTimes(2);
 });
