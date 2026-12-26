@@ -98,11 +98,6 @@ export const HUNG_AFTER_CHECKS = 10;
 // A frame taken out this long after its last sign of life may be one that
 // hangs, hung by the count above or not yet.
 export const SILENT_MS = 1.5 * ALIVE_CHECK_MS;
-// How long the next frame then waits. The process of a hung frame outlives it
-// by the half second the browser gives the page's pagehide / unload listeners
-// (socket.io has some), and a frame of the same origin put in meanwhile joins
-// it, never to load.
-export const HUNG_PROCESS_MS = 1000;
 // How long this window goes unused before its preview rests, and how often
 // that is looked at.
 export const REST_AFTER_MS = 60000;
@@ -273,11 +268,50 @@ function useQuarantine(
     return taken;
 }
 
+// The process of a hung frame outlives it, by how long is the browser's
+// affair, and a frame of the same origin put in meanwhile joins it, never to
+// load. So the one after it is loaded from this PC's other name: another
+// origin, another process. The page's, not the pane's: another page's pane may
+// be the next to frame a design. (Exported for the tests, which start afresh.)
+const OTHER_NAME: Record<string, string> = {
+    "127.0.0.1": "localhost", "localhost": "127.0.0.1"};
+export const lastFrame = {
+    // Whether the frames are at the other name now.
+    otherName: false,
+    // Whether the last one hung, and none said since that it runs.
+    hung: false,
+};
+
+// Where the frame of `shown` loads from: `origin`, or the same at this PC's
+// other name. Null until it is known, after the frame before is gone.
+function useFrameOrigin(
+    origin: string | null | undefined, shown: string | null,
+): string | null {
+    const [picked, setPicked] = React.useState<{
+        origin: string; shown: string; from: string;
+    } | null>(null);
+    // After the cleanup of the frame before (useHung), before the paint.
+    React.useLayoutEffect(() => {
+        if (!origin || shown === null) {
+            setPicked(null);
+            return;
+        }
+        const url = new URL(origin);
+        if (lastFrame.otherName) {
+            url.hostname = OTHER_NAME[url.hostname] ?? url.hostname;
+        }
+        setPicked({origin, shown, from: url.origin});
+    }, [origin, shown]);
+    return picked !== null && picked.origin === origin
+        && picked.shown === shown ? picked.from : null;
+}
+
 // Whether the design's frame of `shown` stopped saying that it runs. Only one
-// that said so is expected to go on: a page without the guard (one the layout
+// that said so is expected to go on, or one put in after one that hung (it may
+// have joined it after all): another page without the guard (one the layout
 // navigated its frame to, on another server) is never called hung.
 function useHung(
-    origin: string | null | undefined,
+    origin: string | null,
     shown: string | null,
     frame: React.RefObject<HTMLIFrameElement | null>,
 ): boolean {
@@ -287,9 +321,9 @@ function useHung(
         if (!origin || shown === null || stopped) {
             return undefined;
         }
-        let expected = false;
+        let expected = lastFrame.hung;
         let silent = 0;
-        let heard = 0;
+        let heard = performance.now();
         const onMessage = (event: MessageEvent) => {
             if (event.origin !== origin) {
                 return;
@@ -302,6 +336,7 @@ function useHung(
                 expected = !alive.leaving;
                 silent = 0;
                 heard = performance.now();
+                lastFrame.hung = false;
             }
         };
         const check = () => {
@@ -318,34 +353,13 @@ function useHung(
             window.removeEventListener("message", onMessage);
             window.clearInterval(checks);
             // The frame goes with this.
-            const now = performance.now();
-            if (expected && now - heard > SILENT_MS) {
-                framesFrom = now + HUNG_PROCESS_MS;
+            if (expected && performance.now() - heard > SILENT_MS) {
+                lastFrame.hung = true;
+                lastFrame.otherName = !lastFrame.otherName;
             }
         };
     }, [origin, shown, stopped, frame]);
     return stopped;
-}
-
-// From when a frame may be put in (performance.now()). The page's, not the
-// pane's: another page's pane may be the next to frame a design.
-let framesFrom = 0;
-
-// Whether the frame of `shown` may be put in: at once, unless the one before it
-// may have hung.
-function useClear(shown: string | null): boolean {
-    const [clear, setClear] = React.useState<string | null>(null);
-    // After the cleanup of the frame before (useHung), before the paint.
-    React.useLayoutEffect(() => {
-        const wait = framesFrom - performance.now();
-        if (wait <= 0) {
-            setClear(shown);
-            return undefined;
-        }
-        const timer = window.setTimeout(() => setClear(shown), wait);
-        return () => window.clearTimeout(timer);
-    }, [shown]);
-    return shown !== null && clear === shown;
 }
 
 const USES = ["focus", "pointermove", "pointerdown", "keydown"] as const;
@@ -592,12 +606,12 @@ export default function DesignPane({
     const shownDocument = useShownDocument(documentKey);
     const quarantined = useQuarantine(
         frame, origin ? documentKey : null);
+    const frameOrigin = useFrameOrigin(origin, shownDocument);
     const [report, restartCheck] = useLayoutCheck(
-        origin, shownDocument, designKey, frames, setAutonaKnown);
+        frameOrigin, shownDocument, designKey, frames, setAutonaKnown);
     const hung = useHung(
-        origin, quarantined ? null : shownDocument, designFrame);
-    const clear = useClear(shownDocument);
-    const framed = Boolean(origin) && !quarantined && !hung && clear;
+        frameOrigin, quarantined ? null : shownDocument, designFrame);
+    const framed = frameOrigin !== null && !quarantined && !hung;
     const resting = useRest();
     const notReady = useReadyTimeout(
         shownDocument, framed
@@ -609,7 +623,7 @@ export default function DesignPane({
     const posted = React.useRef<{document: string | null; serial: number}>(
         {document: null, serial: 0});
     React.useEffect(() => {
-        if (!renderPayload || !origin || !framed || !report.ready
+        if (!renderPayload || frameOrigin === null || !framed || !report.ready
                 || shownDocument === null) {
             return;
         }
@@ -629,8 +643,8 @@ export default function DesignPane({
                           serial: renderPayload.serial};
         target.postMessage({type: "autona:render",
                             serial: renderPayload.serial,
-                            payload: renderPayload.payload}, origin);
-    }, [renderPayload, origin, framed, report.ready, shownDocument,
+                            payload: renderPayload.payload}, frameOrigin);
+    }, [renderPayload, frameOrigin, framed, report.ready, shownDocument,
         restartCheck]);
     // Posted and not said drawn yet (or no payload yet): drawing.
     const drawing = renders && (!renderPayload || report.rendered === null
@@ -681,7 +695,7 @@ export default function DesignPane({
                     // A new design is a new document.
                     key={shownDocument}
                     title={i18n.t("commentary_preview")}
-                    src={`${origin}${page}`}
+                    src={`${frameOrigin}${page}`}
                     sandbox={PREVIEW_SANDBOX}
                     tabIndex={-1}
                     // Hidden, its layout goes on (texts are still measured)

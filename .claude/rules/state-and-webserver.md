@@ -379,9 +379,10 @@ paths:
   - iframe が頼んだ HTML にだけ `layout/include/preview_guard.js` を先頭に足す（`core/PreviewGuard`。ディスクのファイル・OBS・オフスクリーン
     描画には足さない）。送るのは 1 秒ごとの `autona:alive` だけで、描画の速さは変えない（`requestAnimationFrame` を間引くと、
     描画の回数で動くレイアウトが OBS と違う速さに見える。止まる問題には上の分離だけで足りる）
-  - `DesignPane` は、`autona:alive` が 10 回分途切れた iframe を外して「もう一度表示」を出す（`useHung`）。止まった iframe のプロセスは、
-    外した後も約 0.5 秒残り（ページの `pagehide` / `unload` を待つ）、その間に入れた同じオリジンの iframe は同じプロセスに入って
-    読み込まれない。応答が途切れていた iframe の次は 1 秒待って出す（`useClear`。ほかのページの `DesignPane` も待つ）。ウィンドウがフォーカスも
+  - `DesignPane` は、`autona:alive` が 10 回分途切れた iframe を外して「もう一度表示」を出す（`useHung`）。止まった iframe のプロセスは
+    外した後もしばらく残り（長さはブラウザ次第。Linux で約 0.5 秒、Windows の CI では 1 秒でも足りなかった）、その間に入れた同じオリジンの iframe は
+    同じプロセスに入って読み込まれない。応答が途切れていた iframe の次は `127.0.0.1` と `localhost` を入れ替えて読み、別のオリジン＝
+    別のプロセスにする（`useFrameOrigin`。ほかのページの `DesignPane` も同じ）。待ち時間で避けない。ウィンドウがフォーカスも
     ポインタも 60 秒持たなければ iframe を `visibility: hidden` にして休止する（`useRest`。描画は 0 になり、配置の計算は続くので、
     戻ると読み直さずにそのまま出る。`display: none` は文字幅が 0 になり、文字を枠に合わせるレイアウトが崩れるので使わない）
   - pin: `tests/test_preview_guard.py`・`tests/test_web_access.py`・`DesignPane.test.js`・`web/e2e/preview-guard.spec.ts`

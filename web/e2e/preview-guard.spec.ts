@@ -57,8 +57,8 @@ test("a design that never ends stops its preview, not the page", async ({page, r
     await request.patch(serverUrl("/api/v1/commentary/1"), {data: {name: ""}});
 });
 
-// The process of a frame that hangs outlives it for a moment, and would take
-// the next frame of the origin with it.
+// The process of a frame that hangs outlives it, and would take the next frame
+// of its origin with it.
 test("the next page's preview loads right after a design that hangs", async ({page, request}) => {
     await serveDesign(page, request, "setTimeout(() => { for (;;) {} }, 1500);");
     await page.goto(serverUrl("/web/app/commentary"));
@@ -67,6 +67,8 @@ test("the next page's preview loads right after a design that hangs", async ({pa
     // Not hung by the count yet. The app's own way to another page: no reload.
     await page.evaluate(() => (window as any).autonaPanelShell.navigate("board"));
     await expect(page).toHaveURL(/\/web\/app\/board/);
+    // This PC's other name: another origin, so another process.
+    await expect(preview(page)).toHaveAttribute("src", /^http:\/\/localhost:/);
     await expect.poll(() => page.frameLocator('iframe[title="Preview"]').locator("body")
         .evaluate(() => (window as any).tshSocket?.connected === true)).toBe(true);
 });

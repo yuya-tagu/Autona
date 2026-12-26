@@ -6,12 +6,12 @@ import DesignPane, {
     ALIVE_CHECK_MS,
     HEALTH_PATH,
     HUNG_AFTER_CHECKS,
-    HUNG_PROCESS_MS,
     PREVIEW_SANDBOX,
     QUARANTINE_POLL_MS,
     REST_AFTER_MS,
     REST_CHECK_MS,
     SAMPLE_NAMES,
+    lastFrame,
 } from "./DesignPane";
 import {
     COUNT_MAX,
@@ -64,9 +64,6 @@ const KIT = {id: "scoreboard_mine", kind: "scoreboard", displayName: "Mine",
 let health;
 // window.focus(): jsdom has none (it says so on the console).
 let focusWindow;
-// The page's clock goes on from test to test: what the pane keeps past its
-// frames (when the next may be put in) is a time of it.
-let clock = 0;
 
 function answer(status, body) {
     return {
@@ -108,7 +105,7 @@ function preview() {
 beforeEach(() => {
     mockSocket.listeners.clear();
     jest.useFakeTimers();
-    jest.advanceTimersByTime(clock);
+    Object.assign(lastFrame, {otherName: false, hung: false});
     focusWindow = jest.spyOn(window, "focus").mockImplementation(() => undefined);
     health = [200, {ok: true, data: {status: "ok", previewPort: PREVIEW_PORT}}];
     if (typeof AbortSignal.timeout !== "function") {
@@ -128,7 +125,6 @@ beforeEach(() => {
 afterEach(() => {
     jest.restoreAllMocks();
     focusWindow.mockRestore();
-    clock = performance.now() + HUNG_PROCESS_MS;
     jest.useRealTimers();
     delete global.fetch;
 });
@@ -963,6 +959,13 @@ test.each([
 const ALIVE = {type: "autona:alive", leaving: false};
 const HUNG_MS = ALIVE_CHECK_MS * HUNG_AFTER_CHECKS;
 
+// This PC's other name, at the preview's port.
+const OTHER = `http://127.0.0.1:${PREVIEW_PORT}`;
+
+function from() {
+    return frames().map((frame) => new URL(frame.getAttribute("src")).origin);
+}
+
 function notice(key) {
     return screen.queryByText(i18n.t(key));
 }
@@ -991,12 +994,17 @@ test("a design that stopped saying it runs is taken out, and shown again on the 
         name: i18n.t("commentary_preview_show_again")}));
     await settle();
     expect(notice("commentary_preview_hung")).toBeNull();
-    // Not at once: the process of the one that hung is still there.
+    // From this PC's other name: not in the process of the one that hung.
+    expect(from()).toEqual([OTHER]);
+    // It is to say that it runs: it may have joined that one after all.
+    await settle(HUNG_MS);
     expect(frames()).toHaveLength(0);
-    await settle(HUNG_PROCESS_MS);
-    expect(frames()).toHaveLength(1);
-    // The new document has said nothing yet: nothing is expected of it.
-    await settle(HUNG_MS * 2);
+    fireEvent.click(screen.getByRole("button", {
+        name: i18n.t("commentary_preview_show_again")}));
+    await settle();
+    expect(from()).toEqual([PREVIEW]);
+    post(frames()[0].contentWindow, ALIVE);
+    await settle(HUNG_MS - ALIVE_CHECK_MS);
     expect(frames()).toHaveLength(1);
 });
 
@@ -1008,14 +1016,13 @@ test("another design is shown after one that hung", async () => {
     await settle(HUNG_MS);
     expect(frames()).toHaveLength(0);
 
-    await settle(HUNG_PROCESS_MS);
     rerender(<Pane design={PLAIN}/>);
     await settle();
     expect(frames()[0].getAttribute("src")).toContain("scoreboard_plain");
     expect(notice("commentary_preview_hung")).toBeNull();
 });
 
-test("the design after one gone silent waits, in another page's pane too", async () => {
+test("the design after one gone silent is in another process, in another page's pane too", async () => {
     focusOf(true);
     const {rerender, unmount} = render(<Pane/>);
     await settle();
@@ -1024,25 +1031,38 @@ test("the design after one gone silent waits, in another page's pane too", async
     await settle(ALIVE_CHECK_MS * 3);
     rerender(<Pane design={PLAIN}/>);
     await settle();
-    expect(frames()).toHaveLength(0);
-    await settle(HUNG_PROCESS_MS);
-    expect(frames()).toHaveLength(1);
+    expect(from()).toEqual([OTHER]);
 
-    post(frames()[0].contentWindow, ALIVE);
+    post(frames()[0].contentWindow, ALIVE, OTHER);
     await settle(ALIVE_CHECK_MS * 3);
     unmount();
     render(<Pane/>);
     await settle();
-    expect(frames()).toHaveLength(0);
-    await settle(HUNG_PROCESS_MS);
-    expect(frames()).toHaveLength(1);
+    expect(from()).toEqual([PREVIEW]);
 
-    // After one that ran to the end, at once.
+    // After one that ran to the end, where that one was.
     post(frames()[0].contentWindow, ALIVE);
     cleanup();
     render(<Pane design={PLAIN}/>);
     await settle();
-    expect(frames()).toHaveLength(1);
+    expect(from()).toEqual([PREVIEW]);
+});
+
+test("a template at the other name is given its render there", async () => {
+    focusOf(true);
+    lastFrame.otherName = true;
+    render(<Live renderPayload={{payload: {n: 1}, serial: 1}}/>);
+    await settle();
+    const frame = preview();
+    const posted = jest.spyOn(frame.contentWindow, "postMessage")
+        .mockImplementation(() => undefined);
+    post(frame.contentWindow, TEMPLATE_READY);
+    await settle();
+    expect(posted).not.toHaveBeenCalled();
+    post(frame.contentWindow, TEMPLATE_READY, OTHER);
+    await settle();
+    expect(posted).toHaveBeenCalledWith(
+        {type: "autona:render", serial: 1, payload: {n: 1}}, OTHER);
 });
 
 test.each([
@@ -1141,7 +1161,7 @@ test.each([
     expect(notice(note)).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", {name: i18n.t("layout_reload")}));
-    await settle(HUNG_PROCESS_MS);
+    await settle();
     expect(frames()).toHaveLength(1);
 });
 
