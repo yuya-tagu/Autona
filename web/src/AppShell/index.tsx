@@ -342,8 +342,8 @@ export default function AppShell() {
                     }
                 }}
                 anchorOrigin={{vertical: "bottom", horizontal: "center"}}
-                // Over a page's own bar at the bottom (SCORE's), which
-                // stands on the narrow window's status line.
+                // Over a page's own bar while it is at the bottom (SCORE's in
+                // a narrow window), which stands on the window's status line.
                 sx={{mb: "calc(var(--page-bar-height, 0px) + "
                     + "var(--app-status-bar, 0px))"}}
             >

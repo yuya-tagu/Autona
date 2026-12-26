@@ -256,7 +256,7 @@ test("the length of a match is chosen with one press and reaches the state", asy
     }
 });
 
-test("the desktop's bar stays in the window; discard restores the published inputs", async ({page, request}) => {
+test("the desktop's 反映 is beside the match in any window; discard restores the published inputs", async ({page, request}) => {
     // The headless server publishes immediately. Model the desktop's held
     // inputs here, and exercise the actual discard route and built UI.
     let dirty = true;
@@ -285,16 +285,24 @@ test("the desktop's bar stays in the window; discard restores the published inpu
     const score = page.getByRole("textbox", {name: "チーム2のスコア"});
     await expect(tag).toHaveValue("");
     await expect(score).toHaveValue("2");
-    for (const [width, height] of [[480, 640], [640, 560], [1096, 720]]) {
+    for (const [width, height] of [[480, 640], [640, 560], [1096, 720],
+                                   [1920, 1080]]) {
         await page.setViewportSize({width, height});
         const undo = await boxOf(discard);
         const publish = await boxOf(apply);
         expect(Math.abs(publish.y - undo.y)).toBeLessThan(2);
         expect(publish.x).toBeGreaterThanOrEqual(undo.x + undo.width);
         inside(publish, {x: 0, y: 0, width, height});
+        // Under the scores, not at the window's edge: in their column, or
+        // (stacked) right under the match.
+        const reset = await boxOf(page.getByRole("button", {name: "スコアリセット"}));
+        expect(publish.y - (reset.y + reset.height)).toBeLessThan(80);
+        if (width >= 600) {
+            inside(publish, {...reset, y: 0, height});
+        }
         await noSideScroll(page);
     }
-    // 反映 is the running match's: no bar where the next one is prepared.
+    // 反映 is the running match's: not where the next one is prepared.
     await page.getByRole("tab", {name: "次の試合を準備"}).click();
     await expect(tag).toHaveValue("");
     await expect(apply).toHaveCount(0);
@@ -384,6 +392,48 @@ test("the next match is prepared while the running one goes on, then started", a
         await reset();
         await request.post(serverUrl("/api/v1/scoreboards/11:reset-all"),
                            {data: {confirm: true}});
+    }
+});
+
+test("反映 stays in sight while a longer match scrolls", async ({page, request}) => {
+    const before = await playersOnBoard2(request);
+    await setFormat(request, "team");
+    await setPlayers(request, 4);
+    await page.route("**/api/v1/scoreboards/2/pending", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        Object.assign(json.data, {held: true, dirty: true});
+        await route.fulfill({response, json});
+    });
+    try {
+        await page.goto(serverUrl("/web/scoreboard?desktop=1&lng=ja"));
+        const apply = page.getByRole("button", {name: "反映", exact: true});
+        for (const [width, height] of [[480, 640], [1096, 520]]) {
+            await page.setViewportSize({width, height});
+            await page.evaluate(() => window.scrollTo(0, 0));
+            const last = page.getByRole("combobox", {name: "2Pプレイヤー名"}).last();
+            for (const field of [null, last]) {
+                await field?.scrollIntoViewIfNeeded();
+                const publish = await boxOf(apply);
+                inside(publish, {x: 0, y: 0, width, height});
+            }
+            // Nor over the field scrolled to.
+            await last.focus();
+            const field = await boxOf(last);
+            const publish = await boxOf(apply);
+            expect(field.y + field.height <= publish.y
+                || field.x >= publish.x + publish.width).toBe(true);
+            // What floats at the bottom is told only of a bar held there.
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await expect.poll(() => page.evaluate(() => document.documentElement
+                .style.getPropertyValue("--page-bar-height")))
+                .toBe(width < 600 ? "44px" : "");
+            await page.evaluate(() => window.scrollTo(0, 1e5));
+            await expect.poll(() => page.evaluate(() => document.documentElement
+                .style.getPropertyValue("--page-bar-height"))).toBe("");
+        }
+    } finally {
+        await setPlayers(request, before);
     }
 });
 

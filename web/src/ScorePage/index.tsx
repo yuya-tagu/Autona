@@ -13,10 +13,8 @@ import {
     Menu,
     MenuItem,
     Stack,
-    Switch,
     Tab,
     Tabs,
-    Tooltip,
     Typography,
     useMediaQuery,
     useTheme,
@@ -77,6 +75,7 @@ import {
     text,
 } from "./Cards";
 import {
+    ApplyPanel,
     BestOfField,
     PreparePanel,
     ScorePanel,
@@ -97,7 +96,7 @@ import {
 // The SCORE page (スコアボード入力, ADR-005 S4aa), /web/scoreboard: the board
 // of the battle format in force -- the match bar, the teams and their player
 // cards with BEST OF and the scores between them, the crew board's crews --
-// with its 反映 (a bar at the window's bottom) and its X post. Boards 1/2 are
+// with its 反映 (under the scores) and its X post. Boards 1/2 are
 // shown on two tabs, the same page but for the scores: preparing the next
 // match, a note stands in their place. The next match is a board of its own
 // (GET /battle-format's nextBoard): it is on no output, 反映 does not concern
@@ -134,8 +133,6 @@ import {
 // the game its list was read for), a name candidate as its database key.
 
 export const POST_READ_DEBOUNCE_MS = 300;
-// The bar at the window's bottom.
-const BAR_HEIGHT = 44;
 // How much wider than sm the page is where a character is picked in the card.
 const ROOMY_MORE = 90;
 const X_POST_URL = "https://twitter.com/intent/tweet?text=";
@@ -862,27 +859,15 @@ function ScoreContent() {
     }, [askedSets, shown, formatReads, board, setsOffered, loadFailed,
         pendingNeverRead]);
 
-    // ── the page's own height ──
+    // ── the arrangement ──
 
-    // The bar at the bottom, told to what floats over the page (AppShell's
-    // status box, the snackbars): they stand above it.
-    // 反映 is the match's under way: not where the next one is prepared.
-    const barShown = shown && board !== 3 && applyShown && !preparing;
-    React.useEffect(() => {
-        if (!barShown) {
-            return undefined;
-        }
-        const {style} = document.documentElement;
-        style.setProperty("--page-bar-height", `${BAR_HEIGHT}px`);
-        // A field the focus moves to is scrolled clear of it.
-        style.scrollPaddingBottom = `${BAR_HEIGHT + 8}px`;
-        return () => {
-            style.removeProperty("--page-bar-height");
-            style.scrollPaddingBottom = "";
-        };
-    }, [barShown]);
-    // Room in a team's column to pick the character over the details.
     const theme = useTheme();
+    // The teams one under the other: the match card's grid below sm.
+    const stacked = !useMediaQuery(theme.breakpoints.up("sm"),
+                                   {defaultMatches: true});
+    // 反映 is the match's under way: not where the next one is prepared.
+    const applyPanelShown = shown && board !== 3 && applyShown && !preparing;
+    // Room in a team's column to pick the character over the details.
     const roomy = useMediaQuery(theme.breakpoints.up(
         theme.breakpoints.values.sm + ROOMY_MORE));
 
@@ -1481,6 +1466,17 @@ function ScoreContent() {
         );
     };
 
+    const applyPanel = applyPanelShown && (
+        <ApplyPanel
+            bar={stacked}
+            onAir={onAir(fields(published))}
+            immediate={canHold ? immediate : null}
+            chooseImmediate={chooseImmediate}
+            dirty={dirty}
+            onDiscard={discardChanges}
+            onApply={() => applyBoard(board)}
+        />
+    );
     const matchCard = (
         <Card variant="outlined" component="section"
               aria-label={i18n.t("score_matchup")} data-testid="score-match"
@@ -1503,9 +1499,11 @@ function ScoreContent() {
                           : named
                           ? '"bo bo" "s1 s2" "tools tools" "team1 team1" "team2 team2"'
                           : '"bo bo" "team1 s1" "team2 s2" "tools tools"',
-                      sm: '"team1 bo team2" "team1 middle team2" "team1 tools team2"',
+                      sm: '"team1 bo team2" "team1 middle team2" "team1 tools team2"'
+                          + (applyPanelShown ? ' "team1 apply team2"' : ""),
                   },
-                  gridTemplateRows: {sm: "auto auto 1fr"},
+                  gridTemplateRows: {sm: applyPanelShown
+                      ? "auto auto auto 1fr" : "auto auto 1fr"},
               }}>
             <BestOfField value={bestOf} kept={bestOfKept}
                          changed={known !== null
@@ -1555,6 +1553,7 @@ function ScoreContent() {
                     />
                 )}
             </Stack>
+            {!stacked && applyPanel}
         </Card>
     );
 
@@ -1598,11 +1597,10 @@ function ScoreContent() {
 
     const page = (
         <Box component="main" sx={{
-            display: "flex", flexDirection: "column",
             bgcolor: "background.default",
             minHeight: "calc(100vh - var(--app-top-bar, 0px))",
         }}>
-            <Stack key={inputVersion} spacing={1} sx={{flex: 1, p: 1}}>
+            <Stack key={inputVersion} spacing={1} sx={{p: 1}}>
                 {/* Clear of the button that brings a hidden sidebar back. */}
                 <Stack direction="row" alignItems="center" spacing={1}
                        sx={{minHeight: 34, pl: "var(--app-corner, 0px)"}}>
@@ -1798,6 +1796,7 @@ function ScoreContent() {
                              aria-labelledby={preparing ? "score-tab-prepare"
                                  : "score-tab-live"}>
                             {matchCard}
+                            {stacked && applyPanel}
                         </Box>
                     )}
                     </React.Fragment>
@@ -1824,61 +1823,6 @@ function ScoreContent() {
                     )}
                 </DisplaySettings>
             </Stack>
-            {barShown && (
-                <Stack direction="row" spacing={1} alignItems="center"
-                       data-testid="score-bottom"
-                       sx={{
-                           position: "sticky", zIndex: "appBar",
-                           // Over the status line at the bottom of a narrow
-                           // window (AppShell's).
-                           bottom: "var(--app-status-bar, 0px)",
-                           height: BAR_HEIGHT, px: 1, flexShrink: 0,
-                           bgcolor: "autona.bgSecondary",
-                           borderTop: "1px solid",
-                           borderColor: "autona.borderDefault",
-                       }}>
-                    <Typography variant="body2" color="text.secondary" noWrap
-                                data-testid="score-on-air"
-                                sx={{flex: 1, minWidth: 0,
-                                     visibility: {xs: "hidden", sm: "visible"}}}>
-                        {onAir(fields(published))}
-                    </Typography>
-                    {canHold && (
-                        <Tooltip describeChild title={i18n.t(
-                            "score_apply_immediately_tooltip")}>
-                            <FormControlLabel
-                                sx={{mr: 0, whiteSpace: "nowrap"}}
-                                control={
-                                    <Switch
-                                        size="small"
-                                        checked={immediate}
-                                        onChange={(event) =>
-                                            chooseImmediate(
-                                                event.target.checked)}
-                                    />
-                                }
-                                label={i18n.t("score_apply_immediately")}
-                            />
-                        </Tooltip>
-                    )}
-                    <Button variant="outlined" size="small" disabled={!dirty}
-                            sx={{whiteSpace: "nowrap", flexShrink: 0}}
-                            title={i18n.t("score_discard_tooltip")}
-                            onClick={discardChanges}>
-                        {i18n.t("score_discard")}
-                    </Button>
-                    <Tooltip title={i18n.t("score_apply_tooltip")}>
-                        <Box component="span" sx={{flexShrink: 0}}>
-                            <Button variant="contained" size="small"
-                                    sx={{minWidth: 76}}
-                                    disabled={!dirty}
-                                    onClick={() => applyBoard(board)}>
-                                {i18n.t("score_apply")}
-                            </Button>
-                        </Box>
-                    </Tooltip>
-                </Stack>
-            )}
             <PostMissingDialog missing={missing} onClose={() => setMissing(null)}/>
             <ConfirmDialog
                 open={confirmingReset}

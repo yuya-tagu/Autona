@@ -2,8 +2,12 @@ import React from "react";
 import {
     Box,
     Button,
+    FormControlLabel,
+    Stack,
+    Switch,
     ToggleButton,
     ToggleButtonGroup,
+    Tooltip,
     Typography,
 } from "@mui/material";
 import {EventNote} from "@mui/icons-material";
@@ -14,7 +18,7 @@ import {COMPACT_HEIGHT, PLAYER_COLORS} from "../themes";
 
 // The middle of the SCORE page's match card (boards 1/2), between the two
 // teams: BEST OF, and under it what the tab in force puts there -- the scores
-// ("In match") or the note that the next match is being prepared.
+// and 反映 ("In match") or the note that the next match is being prepared.
 
 // ── the tabs ──
 
@@ -319,6 +323,136 @@ export function ScorePanel({scores, changed, bestOf, beside, adjust, set}: {
                 />
             ))}
         </Box>
+    );
+}
+
+// ── 反映 ──
+
+// As a bar, with its frame.
+const APPLY_BAR_HEIGHT = 44;
+
+// While the bar is held at the window's bottom, what floats there (the
+// snackbars) is told to stand above it. `end`: where the bar's own place ends,
+// out of sight below while it is held.
+function useHeldBar(bar: boolean, end: React.RefObject<HTMLElement | null>) {
+    React.useEffect(() => {
+        if (!bar || !end.current) {
+            return undefined;
+        }
+        const {style} = document.documentElement;
+        // A field the focus moves to is scrolled clear of it.
+        style.scrollPaddingBottom = `${APPLY_BAR_HEIGHT + 8}px`;
+        const free = () => style.removeProperty("--page-bar-height");
+        const observer = new IntersectionObserver((entries) => {
+            const {isIntersecting, boundingClientRect} =
+                entries[entries.length - 1];
+            if (!isIntersecting && boundingClientRect.top > 0) {
+                style.setProperty("--page-bar-height",
+                                  `${APPLY_BAR_HEIGHT}px`);
+            } else {
+                free();
+            }
+        });
+        observer.observe(end.current);
+        return () => {
+            observer.disconnect();
+            free();
+            style.scrollPaddingBottom = "";
+        };
+    }, [bar, end]);
+}
+
+// What puts the match on the stream, or takes back what is not there yet:
+// under the scores, at the foot of the middle column, wherever the window's
+// edges are; it stays in sight while longer team columns scroll. `bar` (below
+// sm): a row under the match card, at the window's bottom while the match is
+// longer than the window.
+export function ApplyPanel({bar, onAir, immediate, chooseImmediate, dirty,
+                            onDiscard, onApply}: {
+    bar: boolean;
+    // What the stream shows now (no room for it in the bar).
+    onAir: string;
+    // 即時反映; null: the board has no such switch.
+    immediate: boolean | null;
+    chooseImmediate: (on: boolean) => void;
+    dirty: boolean;
+    onDiscard: () => void;
+    onApply: () => void;
+}) {
+    const end = React.useRef<HTMLDivElement>(null);
+    useHeldBar(bar, end);
+    return (
+        <>
+        <Box
+            data-testid="score-apply-panel"
+            sx={{
+                display: "flex", position: "sticky",
+                ...(bar ? {
+                    alignItems: "center", justifyContent: "flex-end", gap: 1,
+                    // Over the status line at the bottom of a narrow window
+                    // (AppShell's).
+                    bottom: "var(--app-status-bar, 0px)", zIndex: "appBar",
+                    height: APPLY_BAR_HEIGHT, mt: 1, px: 1.25,
+                    bgcolor: "autona.bgSecondary",
+                    border: "1px solid", borderColor: "divider",
+                    borderRadius: 1,
+                } : {
+                    gridArea: "apply", alignSelf: "start",
+                    flexDirection: "column", gap: 0.75, pt: 1,
+                    top: "calc(var(--app-top-bar, 0px) + 8px)",
+                    borderTop: "1px solid", borderColor: "divider",
+                }),
+            }}
+        >
+            {immediate !== null && (
+                <Tooltip describeChild title={i18n.t(
+                    "score_apply_immediately_tooltip")}>
+                    <FormControlLabel
+                        sx={{mr: bar ? "auto" : 0, whiteSpace: "nowrap"}}
+                        control={
+                            <Switch
+                                size="small"
+                                checked={immediate}
+                                onChange={(event) =>
+                                    chooseImmediate(event.target.checked)}
+                            />
+                        }
+                        label={i18n.t("score_apply_immediately")}
+                    />
+                </Tooltip>
+            )}
+            {/* One over the other where the words are too long (English). */}
+            <Stack direction="row" spacing={1} useFlexGap
+                   flexWrap={bar ? "nowrap" : "wrap"}>
+                <Button variant="outlined" size="small" disabled={!dirty}
+                        sx={{whiteSpace: "nowrap", flex: "1 0 auto", px: 1}}
+                        title={i18n.t("score_discard_tooltip")}
+                        onClick={onDiscard}>
+                    {i18n.t("score_discard")}
+                </Button>
+                <Tooltip title={i18n.t("score_apply_tooltip")}>
+                    <Box component="span"
+                         sx={{flex: "1 0 auto", minWidth: 74}}>
+                        <Button variant="contained" size="small" fullWidth
+                                sx={{px: 1}} disabled={!dirty}
+                                onClick={onApply}>
+                            {i18n.t("score_apply")}
+                        </Button>
+                    </Box>
+                </Tooltip>
+            </Stack>
+            {!bar && (
+                <Typography variant="caption" color="text.secondary"
+                            data-testid="score-on-air" title={onAir}
+                            sx={{display: "-webkit-box", overflow: "hidden",
+                                 WebkitLineClamp: 3, WebkitBoxOrient: "vertical",
+                                 overflowWrap: "anywhere", lineHeight: 1.4}}>
+                    {onAir}
+                </Typography>
+            )}
+        </Box>
+        {bar && <Box ref={end} aria-hidden sx={{height: "1px", mt: "-1px"}}/>}
+        </>
     );
 }
 

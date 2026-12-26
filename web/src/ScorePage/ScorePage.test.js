@@ -1449,7 +1449,7 @@ test("a load says whether the record or the slot is missing", async () => {
 const after = (a, b) => Boolean(
     a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-test("one card has BEST OF, the teams, the scores and their buttons; 反映 is in the bar",
+test("one card has BEST OF, the teams, the scores, their buttons and 反映",
      async () => {
     server.format = {format: "team", board: 2, nextBoard: 12};
     server.pending[2].board = board({players: [[slot(), slot(), slot()],
@@ -1486,18 +1486,56 @@ test("one card has BEST OF, the teams, the scores and their buttons; 反映 is i
     expect(match).toContainElement(
         screen.getByRole("textbox", {name: i18n.t("score_players_per_team")}));
 
-    // The bar has what acts on the whole board, 反映 last; the reset of all
+    // Under them what acts on the whole board, 反映 last; the reset of all
     // is not beside it (in the menu).
-    const bar = screen.getByTestId("score-bottom");
-    expect(after(match, bar)).toBe(true);
-    expect(within(bar).getAllByRole("button").map((one) => one.textContent))
+    const panel = screen.getByTestId("score-apply-panel");
+    expect(match).toContainElement(panel);
+    expect(after(button("score_score_reset"), panel)).toBe(true);
+    expect(within(panel).getAllByRole("button").map((one) => one.textContent))
         .toEqual([i18n.t("score_discard"), i18n.t("score_apply")]);
     expect(screen.queryByRole("button", {name: i18n.t("score_reset_all")}))
         .toBeNull();
     expect(menuItem("score_reset_all")).toBeInTheDocument();
 });
 
-test("the bar says what the stream shows, also while other values wait", async () => {
+test("in a narrow page 反映 is a row under the match card, told while it is held at the bottom",
+     async () => {
+    let tell;
+    window.matchMedia = () => ({matches: false, addEventListener: () => undefined,
+                                removeEventListener: () => undefined});
+    window.IntersectionObserver = class {
+        constructor(callback) {
+            tell = (isIntersecting, top) => callback(
+                [{isIntersecting, boundingClientRect: {top}}]);
+        }
+        observe() {}
+        disconnect() {}
+    };
+    const {style} = document.documentElement;
+    const height = () => style.getPropertyValue("--page-bar-height");
+    try {
+        await renderPage();
+        const match = screen.getByRole("region", {name: i18n.t("score_matchup")});
+        const panel = screen.getByTestId("score-apply-panel");
+        expect(match).not.toContainElement(panel);
+        expect(after(match, panel)).toBe(true);
+        expect(screen.queryByTestId("score-on-air")).toBeNull();
+        tell(true, 500);
+        expect(height()).toBe("");
+        tell(false, 900);
+        expect(height()).not.toBe("");
+        // Gone with the panel.
+        openTab("score_tab_prepare");
+        expect(screen.queryByTestId("score-apply-panel")).toBeNull();
+        expect(height()).toBe("");
+        expect(style.scrollPaddingBottom).toBe("");
+    } finally {
+        delete window.matchMedia;
+        delete window.IntersectionObserver;
+    }
+});
+
+test("beside 反映 is what the stream shows, also while other values wait", async () => {
     setState({score: {
         "1": board({bestOf: 3, scores: [1, 0], players: [
             [slot({name: "Taro & Co"})], [slot()]]}),
@@ -1512,14 +1550,14 @@ test("the bar says what the stream shows, also while other values wait", async (
             interpolation: {escapeValue: false}}));
 });
 
-test("there is no bar without 反映: a headless board, the crew board", async () => {
+test("there is no panel without 反映: a headless board, the crew board", async () => {
     server.pending[1] = {held: false, dirty: false, board: board()};
     await renderPage();
-    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    expect(screen.queryByTestId("score-apply-panel")).toBeNull();
 
     server.format = {format: "crew", board: 3, nextBoard: null};
     await notify("battle_format");
-    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    expect(screen.queryByTestId("score-apply-panel")).toBeNull();
     // Nor the tabs: the crew board has no scores of its own to take away.
     expect(screen.queryByRole("tab")).toBeNull();
 });
@@ -1552,14 +1590,14 @@ test("the preparation tab has the match tab's fields, the note where the scores 
         .toBeInTheDocument();
     ["score_swap", "score_score_reset", "score_start"].forEach(
         (key) => expect(button(key)).toBeInTheDocument());
-    // 反映 is the running match's: no bar here.
-    expect(screen.queryByTestId("score-bottom")).toBeNull();
+    // 反映 is the running match's: not here.
+    expect(screen.queryByTestId("score-apply-panel")).toBeNull();
     expect(screen.queryByRole("button", {name: i18n.t("score_apply")})).toBeNull();
 
     openTab("score_tab_live");
     expect(scores()).toBeInTheDocument();
     expect(note()).toBeNull();
-    expect(screen.getByTestId("score-bottom")).toBeInTheDocument();
+    expect(screen.getByTestId("score-apply-panel")).toBeInTheDocument();
 });
 
 test("the tab shown last is shown again", async () => {
