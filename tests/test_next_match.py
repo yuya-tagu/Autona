@@ -270,6 +270,7 @@ def test_starting_empties_the_preparation_board(autonaApp, client):
                      json={"teamName": {"team": 1, "value": "Team"}}))
     _ok(client.post(f"{V1}/11/score:set", json={"team1": 1, "team2": 0}))
     _ok(client.post(f"{V1}/11:swap-teams", json={}))
+    _ok(client.post(f"{V1}/1/score:set", json={"team1": 2, "team2": 1}))
     assert _start(client) == (200, None)
     autonaApp.settle()
 
@@ -287,6 +288,7 @@ def test_starting_empties_the_preparation_board(autonaApp, client):
         "Top 8", "Winners Final", 5)
     assert _follow(client, 11)["bestOfKept"] == 5
     assert _shown(1)["teamsSwapped"] is True
+    assert board["game_winners"] == [] and _shown(1)["game_winners"] == [2]
 
 
 def test_the_kept_set_length_is_told_until_a_set_is_loaded(

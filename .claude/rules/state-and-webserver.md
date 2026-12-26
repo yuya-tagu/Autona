@@ -115,7 +115,8 @@ paths:
     `tests/fixtures/board_operations/key_order.json`）。`score.{n}.teamsSwapped` の正本は state
   - id が変わったチームの統計の取り直しは操作が出す（`StatsService.TeamsChanged`）
 - `score.{n}.team.{t}.score` の書き手は `AutonaActions` と `SetLoadService.ApplyScores` だけ。手入力は v1 の `score:set` = `SetScore`
-  （pin: `tests/test_score_typing.py`）
+  （pin: `tests/test_score_typing.py`）。スコアを書いたら同じロックと save cycle の中で `AutonaActions._FollowGameWinners` を呼び、
+  取得順 `score.{n}.game_winners` を合わせる（pin: `tests/test_actions.py`）
 - 対戦形式 `SetBattleFormat`: 同じ形式なら何も書かず知らせない。変われば設定 → `battleFormatChanges`（Socket.IO の `battle_format`）→
   `ResultService.FollowBattleFormat`。通知は切り替えたスレッドで出る
 - best_of の入口はすべて `SetBestOf`（0〜99・変わらなければ書かない）。文言（`best_of_text` / `first_to_text`）は `bootstrap_core()` が

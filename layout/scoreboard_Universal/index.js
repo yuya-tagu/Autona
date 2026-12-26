@@ -1,16 +1,9 @@
 LoadEverything().then(() => {
   gsap.config({ nullTargetWarn: false, trialWarn: false });
 
-  let p1Score = 100, p2Score = 100;
-  let newP1Score = 0, newP2Score = 0;
   let savedBestOf = 0;
-  let savedGameArray = [];
-  let swapDetected = false;
 
   const startingAnimation = buildStartingAnimation();
-  const detectSwap = createSwapDetector(false);
-  const detectSwapTeam = createSwapDetector(true);
-  const scores = { p1Score, p2Score };
 
   Start = async () => {
     gsap.set("body", { opacity: 0 });
@@ -65,23 +58,9 @@ LoadEverything().then(() => {
 
     await displayMatchPhase();
 
-    // Swap detection
-    const detector = isTeams ? detectSwapTeam : detectSwap;
-    swapDetected = detector(savedGameArray, scores);
-    p1Score = scores.p1Score;
-    p2Score = scores.p2Score;
-
     // Game boxes
     scoreBoxDisplayToggle();
     savedBestOf = createGameBoxes(savedBestOf);
-
-    if (!swapDetected) {
-      ({ savedGameArray, newP1Score, newP2Score, p1Score, p2Score } =
-        updateGameArray(savedGameArray, newP1Score, newP2Score, p1Score, p2Score));
-      scores.p1Score = p1Score;
-      scores.p2Score = p2Score;
-    }
-
-    scheduleColorInBoxes(savedGameArray);
+    colorInBoxes();
   };
 });

@@ -1,8 +1,8 @@
 /**
  * scoreboard_Universal — shared utilities
  *
- * Provides: game-box management, swap detection,
- * theme-aware color adaptation, and display helpers.
+ * Provides: game-box management, theme-aware color
+ * adaptation, and display helpers.
  */
 
 // ─── Game Box Management ────────────────────────────────────────
@@ -28,8 +28,8 @@ function createGameBoxes(savedBestOf) {
       dark += `<div class="game${i} box neither_won"></div>\n`;
     }
     SetInnerHtml($(".word.score_boxes"), word);
-    SetInnerHtml($(".red.score_boxes"), red);
-    SetInnerHtml($(".blue.score_boxes"), blue);
+    SetInnerHtml($(".red.score_boxes"), red, { middleFunction: colorInBoxes });
+    SetInnerHtml($(".blue.score_boxes"), blue, { middleFunction: colorInBoxes });
     SetInnerHtml($(".dark.score_boxes"), dark);
   } else if (bestOf === 0) {
     SetInnerHtml($(".word.score_boxes"), "");
@@ -40,132 +40,17 @@ function createGameBoxes(savedBestOf) {
   return bestOf;
 }
 
-function colorInBoxes(savedGameArray) {
-  const bestOf = data.score[window.scoreboardNumber].best_of;
-  for (let i = 0; i < bestOf; i++) {
-    const p1Box = document.querySelector(`.game${i + 1}.p1_won`);
-    const p2Box = document.querySelector(`.game${i + 1}.p2_won`);
-    if (!p2Box) continue;
-
-    if (savedGameArray[i] === 1) {
-      p1Box.classList.add("unhidden");
-      p2Box.classList.remove("unhidden");
-    } else if (savedGameArray[i] === 2) {
-      p1Box.classList.remove("unhidden");
-      p2Box.classList.add("unhidden");
-    } else {
-      p1Box.classList.remove("unhidden");
-      p2Box.classList.remove("unhidden");
+// Shows who won each game, in the order they were played: the app keeps it
+// (score.N.game_winners, a list of team numbers), whatever the best of is.
+function colorInBoxes() {
+  const board = data.score?.[window.scoreboardNumber];
+  const winners = board?.game_winners || [];
+  for (let i = 0; i < (board?.best_of || 0); i++) {
+    for (const side of [1, 2]) {
+      const box = document.querySelector(`.game${i + 1}.p${side}_won`);
+      if (box) box.classList.toggle("unhidden", winners[i] === side);
     }
   }
-}
-
-function scheduleColorInBoxes(savedGameArray) {
-  let count = 0;
-  const interval = setInterval(() => {
-    colorInBoxes(savedGameArray);
-    if (++count >= 10) clearInterval(interval);
-  }, 100);
-}
-
-// ─── Score / Game Array Tracking ────────────────────────────────
-
-function updateGameArray(savedGameArray, newP1, newP2, oldP1, oldP2) {
-  const bestOf = data.score[window.scoreboardNumber].best_of;
-  let arr = JSON.parse(localStorage.getItem("output")) || savedGameArray;
-
-  const teams = [
-    data.score[window.scoreboardNumber].team["1"],
-    data.score[window.scoreboardNumber].team["2"],
-  ];
-  newP1 = teams[0].score;
-  newP2 = teams[1].score;
-  const gameNum = newP1 + newP2;
-
-  if (gameNum === 0) arr = [];
-
-  // Score increased — record wins
-  if (newP1 > oldP1) {
-    for (let i = 0; i < newP1 - oldP1; i++)
-      arr[gameNum - (newP1 - oldP1) + i] = 1;
-  }
-  if (newP2 > oldP2) {
-    for (let i = 0; i < newP2 - oldP2; i++)
-      arr[gameNum - (newP2 - oldP2) + i] = 2;
-  }
-
-  // Score decreased — remove most recent wins
-  if (newP1 < oldP1 && oldP1 < 100) {
-    for (let i = 0; i < oldP1 - newP1; i++) {
-      const idx = arr.lastIndexOf(1);
-      if (idx !== -1) arr.splice(idx, 1);
-    }
-  }
-  if (newP2 < oldP2 && oldP2 < 100) {
-    for (let i = 0; i < oldP2 - newP2; i++) {
-      const idx = arr.lastIndexOf(2);
-      if (idx !== -1) arr.splice(idx, 1);
-    }
-  }
-
-  localStorage.setItem("output", JSON.stringify(arr));
-  return {
-    savedGameArray: arr,
-    newP1Score: newP1,
-    newP2Score: newP2,
-    p1Score: newP1,
-    p2Score: newP2,
-  };
-}
-
-// ─── Swap Detection ─────────────────────────────────────────────
-
-function comparePlayerObjects(obj1, obj2, skipKeys = ["character", "mains", "id", ""]) {
-  for (const key of Object.keys(obj1).sort()) {
-    if (skipKeys.includes(key)) continue;
-    if (!obj2.hasOwnProperty(key)) return false;
-    if (typeof obj1[key] === "object" && obj1[key] && obj2[key]) {
-      if (!comparePlayerObjects(obj1[key], obj2[key], skipKeys)) return false;
-    } else if (obj1[key] !== obj2[key]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function createSwapDetector(isTeams) {
-  let player1, player2;
-  const skipKeys = isTeams
-    ? ["seed", "character", "mains", "id", ""]
-    : ["character", "mains", "id", ""];
-
-  return function detect(savedGameArray, scores) {
-    const teams = [
-      data.score[window.scoreboardNumber].team["1"],
-      data.score[window.scoreboardNumber].team["2"],
-    ];
-    const newP1 = teams[0].player["1"];
-    const newP2 = teams[1].player["1"];
-
-    let swapped = false;
-    if (
-      player1 && player2 &&
-      comparePlayerObjects(player2, newP1, skipKeys) &&
-      comparePlayerObjects(player1, newP2, skipKeys)
-    ) {
-      swapped = true;
-      for (let i = 0; i < savedGameArray.length; i++) {
-        if (savedGameArray[i] === 1) savedGameArray[i] = 2;
-        else if (savedGameArray[i] === 2) savedGameArray[i] = 1;
-      }
-      localStorage.setItem("output", JSON.stringify(savedGameArray));
-      [scores.p1Score, scores.p2Score] = [scores.p2Score, scores.p1Score];
-    }
-
-    player1 = newP1;
-    player2 = newP2;
-    return swapped;
-  };
 }
 
 // ─── Theme-Aware Color Adaptation ───────────────────────────────

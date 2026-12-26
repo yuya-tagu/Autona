@@ -87,7 +87,7 @@ import pytest
 
 from tests.conftest import HARNESS_GAME
 from tests.fixtures.write_recording import (
-    encode, encodeDelta, withoutNoOpWrites)
+    encode, encodeDelta, withoutGameWinners, withoutNoOpWrites)
 
 GOLDEN_PATH = Path(__file__).parent / "fixtures" / "set_follow" / "golden.json"
 RECORD = os.environ.get("AUTONA_RECORD_SET_FOLLOW") == "1"
@@ -253,7 +253,8 @@ class _Recorder:
         realUnset = StateManager.Unset
 
         def spySet(key, value=None, *args, **kwargs):
-            self._writes.append(["set", key, encode(value)])
+            if not key.endswith(".game_winners"):  # withoutGameWinners
+                self._writes.append(["set", key, encode(value)])
             return real(key, value, *args, **kwargs)
 
         def spyUnset(key, *args, **kwargs):
@@ -280,7 +281,8 @@ class _Recorder:
         return False
 
     def _onDelta(self, payload):
-        self._deltas.append(encodeDelta(payload.get("delta")))
+        self._deltas.append(encodeDelta(
+            withoutGameWinners(payload.get("delta"))))
 
     def _onBig(self):
         self._deltas.append("BIG")
@@ -333,7 +335,7 @@ class _Recorder:
     def result(self):
         subtrees = {}
         for number in (1, 2, 3):
-            subtree = self.app.get(f"score.{number}")
+            subtree = withoutGameWinners(self.app.get(f"score.{number}"))
             subtrees[str(number)] = None if subtree is None else {
                 "keys": list(subtree), "state": encode(subtree)}
         return {"steps": self.steps, "boards": subtrees,

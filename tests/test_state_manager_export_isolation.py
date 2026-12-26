@@ -96,6 +96,22 @@ def test_added_keys_are_read_from_the_snapshot(exported):
     assert exported("probe", "added.txt").read_text(encoding="utf-8") == "snapshot"
 
 
+@pytest.mark.parametrize("old, new", [
+    ([], [1]), ([1], [1, 2]), ([1, 2], [1]), ([1, 2], [2, 1]), ([1], []),
+    ([{"a": 1}], [{"a": 1, "b": 2}]), ([{"a": 1, "b": 2}], [{"a": 1}])])
+def test_a_list_that_changed_is_written_whole(exported, old, new):
+    """One file for the list (score.N.game_winners), not one per item: what
+    changed in it is told item by item."""
+    SM.CreateFilesDict("probe/items", old)
+    diff = _diff({"probe": {"items": old}}, {"probe": {"items": new}})
+
+    SM.ExportText({"probe": {"items": old}}, diff, {"probe": {"items": new}})
+
+    assert exported("probe", "items.txt").read_text(
+        encoding="utf-8") == str(new)
+    assert not exported("probe", "items").exists()
+
+
 def test_a_subtree_mutated_during_the_walk_cannot_break_the_export(exported):
     """The original crash, made deterministic.
 

@@ -51,7 +51,8 @@ from src.core.Actions import AutonaActions
 from src.core.PlayerService import CharacterSlot, PlayerService
 from src.core.StateManager import StateManager
 from tests.conftest import apply_set, copy_trees, drain_tasks, remove_tree
-from tests.fixtures.write_recording import encode, encodeDelta
+from tests.fixtures.write_recording import (
+    encode, encodeDelta, withoutGameWinners)
 # The S1d world: the fixture games (with real characters, skins and
 # variants) under the recording's locale.
 from tests.test_player_slot_publish import slotEnv  # noqa: F401  (fixture)
@@ -77,7 +78,8 @@ class _Published:
         self.deltas = []
 
     def _onDelta(self, payload):
-        self.deltas.append(encodeDelta(payload.get("delta")))
+        self.deltas.append(encodeDelta(
+            withoutGameWinners(payload.get("delta"))))
 
     def _onBig(self):
         self.deltas.append("BIG")
@@ -102,7 +104,8 @@ def snapshot(app, number):
     """The board as it stands: state and pending edits."""
     prefix = f"score.{number}"
     with StateManager.lock:
-        state = _normalise(encode(StateManager.Get(prefix)), app)
+        state = _normalise(encode(
+            withoutGameWinners(StateManager.Get(prefix))), app)
     return {
         "state": state,
         "dirty": StateManager.HasPendingChanges(prefix),

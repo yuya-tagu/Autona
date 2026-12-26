@@ -185,6 +185,7 @@ Autona は格闘ゲーム大会の配信支援ツール。利用シーンは 2 �
 score.{N}
 ├── team.{1|2}: teamName / score / color / logo / losers / player.{M}.{name, team(所属タグ), seed, country, state, id, city, character.{K}, ...}
 ├── best_of / match / phase / pool / top_n / set_id / station
+├── game_winners               取られたゲームの勝者（1 / 2）を順に並べたリスト（board 3 には無い）
 ├── teamsSwapped               スワップの正本（board1/2/3 共通。無ければ false）
 ├── last_sets / history_sets / recent_sets / upset_factor   統計（held の exempt。11 / 12 には無い）
 ├── bracket_type               11 / 12 のみ。試合を始めるとき共有の score.bracket_type へ移る
@@ -194,6 +195,7 @@ score.{N}
 設計上の規則:
 
 - **データ階層を混ぜない**: `tournamentInfo.*`（大会）・`stream.*`（配信）・`score.{N}.*`（試合）は別のライフサイクルを持つ。配信先を `score.{N}` に置くと、反映まで届かない・非表示ボードまで dirty になる・起動時の wipe で消える、の 3 つが同時に起きる。`stream.*` / `tournamentInfo.*` は非ゲート・ボード非依存・永続。
+- **ゲームの取得順は core が持つ**: `score.{N}.game_winners` は 1 と 2 の数が両チームのスコアと常に一致し、`best_of` には依存しない。スコアの書き手（`AutonaActions`・`SetLoadService.ApplyScores`）がスコアと同じ save cycle で合わせる（増えた分は末尾に足し、減った分はそのチームの最後の勝ちから除く。両チームが一度に増えたときはチーム 1 が先）。スコアボードのオーバーレイはこれを表示するだけで、取得順を推測も保存もしない。
 - **進み具合の形**: 長い取得・描画は state に `{status: idle|running|done|error, error, revision, ...}` を置く。`revision` は要求を受け付けるたびに増え、再起動でも戻らない。202 で返す `*Revision` と照合して自分の要求の結果を読む。
 - **大きな行は state に入れない**: 試合一覧やセット選択の行は大会規模で数百〜千超になるので、サービスのメモリに大会 URL と組で持ち、`GET` で読む。
 - **大会カラー・機能別カラー**: 値の正本は `SettingsManager`（`general.theme_color` / `accent_color`、`colors.{feature}.*`）で、state はレイアウト互換の表示用キャッシュ（§5.5.3）。

@@ -34,7 +34,7 @@ MATCH_KEYS = MappingProxyType({
     "match_en": "",
     "best_of": 0, "best_of_short_text": "", "best_of_text": "",
     "first_to": 0, "first_to_short_text": "", "first_to_text": "",
-    "teamsSwapped": False})
+    "teamsSwapped": False, "game_winners": []})
 # The set it is of, if it is one's.
 SET_KEYS = MappingProxyType({
     "set_id": None, "auto_update": None, "station": None})
@@ -156,7 +156,8 @@ class NextMatchService:
                 if StateManager.Get(f"{target}.{key}", _MISSING) is _MISSING:
                     continue
                 value = default
-            StateManager.SetIfChanged(f"{target}.{key}", value)
+            # A list of its own on each board (game_winners).
+            StateManager.SetIfChanged(f"{target}.{key}", deep_clone(value))
 
     def _EmptyNextBoard(self):
         """The preparation board for the match after: no players (as many
