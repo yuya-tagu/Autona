@@ -516,6 +516,7 @@ def test_check_5_of_the_validator_on_synthetic_zips(tmp_path):
     base = ["Autona/layout/designer_runtime/runtime.js",
             "Autona/layout/designer_runtime/runtime.css",
             "Autona/layout/include/autona.js",
+            "Autona/layout/include/preview_guard.js",
             "Autona/layout/include/overlay_contract.json",
             "Autona/layout/include/thumbnail_contract.json",
             "Autona/layout/include/result_contract.json",

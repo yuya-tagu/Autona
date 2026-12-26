@@ -145,6 +145,20 @@ def _build_web_app():
                 "Content-Security-Policy", WebAccess.FRAME_ANCESTORS)
         return response
 
+    # A design's preview gets a process of its own. The preview listener is
+    # another origin than the pages' but the same site (the host, whatever the
+    # port), and Chromium keeps a site in one process: a layout whose script
+    # never ended stopped the page around its frame too -- in the desktop the
+    # whole app, which is that page. An origin that asks for its own agent
+    # cluster is given its own process (QtWebEngine 6.11, Chromium). It is
+    # heeded on this PC's own address only (a secure context), not in a
+    # browser on another computer.
+    @app.after_request
+    def own_process(response):
+        if WebServer._from_preview():
+            response.headers["Origin-Agent-Cluster"] = "?1"
+        return response
+
     # No redirect of a request that carries the shell's secret but to this
     # origin's /api/v1/ (ADR-005 S-final SF-4a; WebAccess.ShellRedirect
     # Refusal): QtWebEngine sends the next hop, the header with it, before

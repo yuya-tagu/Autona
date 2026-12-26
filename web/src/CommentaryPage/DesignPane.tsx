@@ -20,6 +20,7 @@ import {
     READY_TIMEOUT_MS,
     UnlistedDesigns,
     addMessage,
+    parseAliveMessage,
     parseLayoutMessage,
     parseRenderedMessage,
 } from "./LayoutCheck";
@@ -47,6 +48,16 @@ import {
 // typed then go to the layout. A frame found holding the focus -- as this window
 // loses it, or on a poll for when the window is not the active one -- is taken
 // out with a note, until another design (or a reload) is shown.
+//
+// Nor may a layout stop or slow this page. The frame has a process of its own
+// (the preview listener's Origin-Agent-Cluster), so a script that never ends
+// stops the frame alone. What it still costs the PC is held down here: a
+// frame that stopped saying it runs (preview_guard.js, every second) is taken
+// out with a note and a button (`useHung`), and the frame rests -- is hidden,
+// which ends its drawing -- while nobody uses this window, behind OBS or a
+// game, until it is used again (`useRest`). On the desktop every frame a layout
+// draws redraws the whole window. Its animations are not slowed: a layout that
+// moves by the frame would look unlike it does in OBS.
 //
 // The check of a layout (ADR-008 D3 / L3): a layout on autona.js posts its
 // errors and "autona:ready" to the page around its frame. The pane takes a
@@ -78,6 +89,19 @@ import {
 export const HEALTH_PATH = "/api/v1/health";
 export const PREVIEW_SANDBOX = "allow-scripts allow-same-origin";
 export const QUARANTINE_POLL_MS = 250;
+// How often a frame is looked at for having gone silent, and after how many
+// silent looks it counts as hung. Looks, not a time: a page that was itself
+// held up (or a PC that slept) looks no more often meanwhile. Well over what
+// a slow PC takes to load a layout's dictionary or video.
+export const ALIVE_CHECK_MS = 1000;
+export const HUNG_AFTER_CHECKS = 10;
+// A frame taken out this long after its last sign of life may be one that
+// hangs, hung by the count above or not yet.
+export const SILENT_MS = 1.5 * ALIVE_CHECK_MS;
+// How long this window goes unused before its preview rests, and how often
+// that is looked at.
+export const REST_AFTER_MS = 60000;
+export const REST_CHECK_MS = 5000;
 // layout/include/sample/<name>.json: what ?autonaSample= draws (ADR-008 D1).
 export const SAMPLE_NAMES = ["singles", "teams", "empty"] as const;
 
@@ -242,6 +266,129 @@ function useQuarantine(
         };
     }, [container, shown, taken]);
     return taken;
+}
+
+// The process of a hung frame outlives it, by how long is the browser's
+// affair, and a frame of the same origin put in meanwhile joins it, never to
+// load. So the one after it is loaded from this PC's other name: another
+// origin, another process. The page's, not the pane's: another page's pane may
+// be the next to frame a design. (Exported for the tests, which start afresh.)
+const OTHER_NAME: Record<string, string> = {
+    "127.0.0.1": "localhost", "localhost": "127.0.0.1"};
+export const lastFrame = {
+    // Whether the frames are at the other name now.
+    otherName: false,
+    // Whether the last one hung, and none said since that it runs.
+    hung: false,
+};
+
+// Where the frame of `shown` loads from: `origin`, or the same at this PC's
+// other name. Null until it is known, after the frame before is gone.
+function useFrameOrigin(
+    origin: string | null | undefined, shown: string | null,
+): string | null {
+    const [picked, setPicked] = React.useState<{
+        origin: string; shown: string; from: string;
+    } | null>(null);
+    // After the cleanup of the frame before (useHung), before the paint.
+    React.useLayoutEffect(() => {
+        if (!origin || shown === null) {
+            setPicked(null);
+            return;
+        }
+        const url = new URL(origin);
+        if (lastFrame.otherName) {
+            url.hostname = OTHER_NAME[url.hostname] ?? url.hostname;
+        }
+        setPicked({origin, shown, from: url.origin});
+    }, [origin, shown]);
+    return picked !== null && picked.origin === origin
+        && picked.shown === shown ? picked.from : null;
+}
+
+// Whether the design's frame of `shown` stopped saying that it runs. Only one
+// that said so is expected to go on, or one put in after one that hung (it may
+// have joined it after all): another page without the guard (one the layout
+// navigated its frame to, on another server) is never called hung.
+function useHung(
+    origin: string | null,
+    shown: string | null,
+    frame: React.RefObject<HTMLIFrameElement | null>,
+): boolean {
+    const [hung, setHung] = React.useState<string | null>(null);
+    const stopped = shown !== null && hung === shown;
+    React.useLayoutEffect(() => {
+        if (!origin || shown === null || stopped) {
+            return undefined;
+        }
+        let expected = lastFrame.hung;
+        let silent = 0;
+        let heard = performance.now();
+        const onMessage = (event: MessageEvent) => {
+            if (event.origin !== origin) {
+                return;
+            }
+            const alive = parseAliveMessage(event.data);
+            // The last word of a document that is gone comes with no source.
+            // It only ends the watch, until the next sign of life.
+            if (alive !== null && (event.source === null ? alive.leaving
+                    : event.source === frame.current?.contentWindow)) {
+                expected = !alive.leaving;
+                silent = 0;
+                heard = performance.now();
+                lastFrame.hung = false;
+            }
+        };
+        const check = () => {
+            // Out of sight the browser slows the frame's timers.
+            silent = expected && document.visibilityState === "visible"
+                ? silent + 1 : 0;
+            if (silent >= HUNG_AFTER_CHECKS) {
+                setHung(shown);
+            }
+        };
+        window.addEventListener("message", onMessage);
+        const checks = window.setInterval(check, ALIVE_CHECK_MS);
+        return () => {
+            window.removeEventListener("message", onMessage);
+            window.clearInterval(checks);
+            // The frame goes with this.
+            if (expected && performance.now() - heard > SILENT_MS) {
+                lastFrame.hung = true;
+                lastFrame.otherName = !lastFrame.otherName;
+            }
+        };
+    }, [origin, shown, stopped, frame]);
+    return stopped;
+}
+
+const USES = ["focus", "pointermove", "pointerdown", "keydown"] as const;
+
+// Whether the preview rests: this window has had neither the focus nor the
+// pointer for REST_AFTER_MS.
+function useRest(): boolean {
+    const [resting, setResting] = React.useState(false);
+    React.useEffect(() => {
+        let used = performance.now();
+        const use = () => {
+            used = performance.now();
+            setResting(false);
+        };
+        const check = () => {
+            if (document.hasFocus()) {
+                used = performance.now();
+            } else if (performance.now() - used >= REST_AFTER_MS) {
+                setResting(true);
+            }
+        };
+        USES.forEach((name) => window.addEventListener(name, use));
+        const checks = window.setInterval(check, REST_CHECK_MS);
+        return () => {
+            USES.forEach((name) => window.removeEventListener(name, use));
+            window.clearInterval(checks);
+        };
+    }, []);
+    return resting;
 }
 
 // The design's frame: 1920x1080 (a template's at its size), scaled.
@@ -459,10 +606,15 @@ export default function DesignPane({
     const shownDocument = useShownDocument(documentKey);
     const quarantined = useQuarantine(
         frame, origin ? documentKey : null);
+    const frameOrigin = useFrameOrigin(origin, shownDocument);
     const [report, restartCheck] = useLayoutCheck(
-        origin, shownDocument, designKey, frames, setAutonaKnown);
+        frameOrigin, shownDocument, designKey, frames, setAutonaKnown);
+    const hung = useHung(
+        frameOrigin, quarantined ? null : shownDocument, designFrame);
+    const framed = frameOrigin !== null && !quarantined && !hung;
+    const resting = useRest();
     const notReady = useReadyTimeout(
-        shownDocument, Boolean(origin) && !quarantined
+        shownDocument, framed
             && (onAutona || (renders && design !== null)),
         report.ready);
     // The render given, posted to the design's frame once it is ready: one
@@ -471,7 +623,7 @@ export default function DesignPane({
     const posted = React.useRef<{document: string | null; serial: number}>(
         {document: null, serial: 0});
     React.useEffect(() => {
-        if (!renderPayload || !origin || quarantined || !report.ready
+        if (!renderPayload || frameOrigin === null || !framed || !report.ready
                 || shownDocument === null) {
             return;
         }
@@ -491,15 +643,17 @@ export default function DesignPane({
                           serial: renderPayload.serial};
         target.postMessage({type: "autona:render",
                             serial: renderPayload.serial,
-                            payload: renderPayload.payload}, origin);
-    }, [renderPayload, origin, quarantined, report.ready, shownDocument,
+                            payload: renderPayload.payload}, frameOrigin);
+    }, [renderPayload, frameOrigin, framed, report.ready, shownDocument,
         restartCheck]);
     // Posted and not said drawn yet (or no payload yet): drawing.
     const drawing = renders && (!renderPayload || report.rendered === null
         || report.rendered < renderPayload.serial);
     const note = origin === null
         ? i18n.t("commentary_preview_unavailable")
-        : quarantined ? i18n.t("commentary_preview_quarantined") : null;
+        : quarantined ? i18n.t("commentary_preview_quarantined")
+        : hung ? i18n.t("commentary_preview_hung")
+        : resting ? i18n.t("commentary_preview_resting") : null;
     const reload = () => {
         onReload?.();
         setPreviews((count) => count + 1);
@@ -534,17 +688,20 @@ export default function DesignPane({
                 } : {}),
             }}
         >
-            {origin && !quarantined && (
+            {framed && (
                 <Box
                     component="iframe"
                     ref={designFrame}
                     // A new design is a new document.
                     key={shownDocument}
                     title={i18n.t("commentary_preview")}
-                    src={`${origin}${page}`}
+                    src={`${frameOrigin}${page}`}
                     sandbox={PREVIEW_SANDBOX}
                     tabIndex={-1}
-                    sx={frameSx(scale, width, height)}
+                    // Hidden, its layout goes on (texts are still measured)
+                    // but nothing of it is drawn; back, it is as it was.
+                    sx={{...frameSx(scale, width, height),
+                         visibility: resting ? "hidden" : "visible"}}
                 />
             )}
             {note && (
@@ -552,8 +709,10 @@ export default function DesignPane({
                     position: "absolute",
                     inset: 0,
                     display: "flex",
+                    flexDirection: "column",
                     alignItems: "center",
                     justifyContent: "center",
+                    gap: 1,
                     p: 2,
                     bgcolor: "rgba(0, 0, 0, 0.6)",
                 }}>
@@ -561,6 +720,12 @@ export default function DesignPane({
                                 sx={{color: "common.white", textAlign: "center"}}>
                         {note}
                     </Typography>
+                    {hung && origin && !quarantined && (
+                        <Button variant="contained" size="small"
+                                onClick={() => setPreviews((count) => count + 1)}>
+                            {i18n.t("commentary_preview_show_again")}
+                        </Button>
+                    )}
                 </Box>
             )}
         </Box>
@@ -635,7 +800,8 @@ export default function DesignPane({
             )}
             {design && (
                 <LayoutCheckPanel design={design} report={report}
-                                  notReady={notReady} drawing={drawing}/>
+                                  notReady={notReady} drawing={drawing}
+                                  framed={framed}/>
             )}
             {preview && fit ? (
                 <Box

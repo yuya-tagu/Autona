@@ -237,8 +237,11 @@ body {
 .p2.container::after       { animation-delay: 0.60s; }
 
 /* 70% hold + 30% sweep → the light takes ~3 s to traverse a tile,
-   then waits 7 s before the next pass. */
+   then waits 7 s before the next pass. Opacity 0 while it waits
+   out of sight: at opacity 1 its blend mode has the browser redraw the page
+   on every frame of those 7 s as well. */
 @keyframes scoreboard-shine {
-  0%, 70%  { transform: translateX(-160%); }
-  100%     { transform: translateX(160%); }
+  0%, 70%  { transform: translateX(-160%); opacity: 0; }
+  70.001%  { transform: translateX(-160%); opacity: 1; }
+  100%     { transform: translateX(160%); opacity: 1; }
 }
