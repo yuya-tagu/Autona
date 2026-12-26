@@ -453,7 +453,7 @@ function RegionField({code, regions, send, changed}: {
                         inputLabel: {shrink: true}}}
             value={known ? shown : ""}
             onChange={(event) => choose(event.target.value)}
-            sx={changedSx(changed)}
+            sx={{flex: 1, minWidth: 0, ...changedSx(changed)}}
         >
             <MenuItem value="">{i18n.t("score_region_none")}</MenuItem>
             {(regions ?? []).map((region) => (
@@ -523,9 +523,6 @@ function CharacterRow({row, rows, value, characters, variants, game, send,
     const label = rows > 1
         ? i18n.t("score_character_row", {row}) : i18n.t("score_character");
     const offersVariant = variants !== null && variants.length > 0;
-    if (!picks && !offersVariant) {
-        return null;
-    }
     return (
         <Stack direction="row" spacing={1} alignItems="center">
             {picks && (
@@ -597,6 +594,9 @@ function CharacterRows({team, slot, player, published, characters, variants,
         [actions, team, slot]);
     const rows = numbered(player.character);
     const known = published === null ? null : fields(published.character);
+    if (!pick && !variants?.length) {
+        return null;
+    }
     return (
         <>
             {rows.map((key) => (
@@ -622,10 +622,13 @@ function CharacterRows({team, slot, player, published, characters, variants,
 const DETAIL_KEYS = ["twitter", "seed", "country", "state", "custom_textbox"];
 
 // The player's details, opened under the name field (an accordion in the
-// card). Closed by default; the lists are read only while it is open.
-export function PlayerDetails({open, onToggle, team, slot, player, published,
-                               picksOutside, characters, game, actions}: {
+// card). The lists are read only while it is open.
+export function PlayerDetails({open, wide, onToggle, team, slot, player,
+                               published, picksOutside, characters, game,
+                               actions}: {
     open: boolean;
+    // A large page: the fields side by side, as far as the card has room.
+    wide: boolean;
     onToggle: () => void;
     team: number;
     slot: number;
@@ -680,42 +683,53 @@ export function PlayerDetails({open, onToggle, team, slot, player, published,
                     {/* No real name field: a loaded player still brings it
                         into the state, and PATCH .../fields still takes
                         `name`. */}
-                    <Stack direction="row" spacing={1}>
-                        <StateLine
-                            label={i18n.t("score_twitter")}
-                            value={text(player.twitter)}
-                            send={(value) => send({twitter: value})}
-                            changed={changed("twitter")}
-                        />
-                        {/* Sent on Enter or leaving the field, as the score's:
-                            each pause in the typing would be another seed and
-                            another upset factor. Empty is no seed (0). */}
-                        <RangeField
-                            label={i18n.t("score_seed_field")}
-                            value={seed}
-                            range={SEED_RANGE}
-                            percent={false}
-                            step={1}
-                            width={96}
-                            emptyAs={0}
-                            sx={changedSx(changed("seed"))}
-                            send={(value) => send({seed: value})}
-                        />
+                    {/* On a large page side by side, as far as they fit. */}
+                    <Stack direction={wide ? "row" : "column"}
+                           flexWrap={wide ? "wrap" : "nowrap"} useFlexGap
+                           columnGap={1} rowGap={1.25}>
+                        <Stack direction="row" spacing={1}
+                               sx={{flex: wide ? "1 1 280px" : "none"}}>
+                            <StateLine
+                                label={i18n.t("score_twitter")}
+                                value={text(player.twitter)}
+                                send={(value) => send({twitter: value})}
+                                changed={changed("twitter")}
+                            />
+                            {/* Sent on Enter or leaving the field, as the score's:
+                                each pause in the typing would be another seed and
+                                another upset factor. Empty is no seed (0). */}
+                            <RangeField
+                                label={i18n.t("score_seed_field")}
+                                value={seed}
+                                range={SEED_RANGE}
+                                percent={false}
+                                step={1}
+                                width={96}
+                                emptyAs={0}
+                                sx={changedSx(changed("seed"))}
+                                send={(value) => send({seed: value})}
+                            />
+                        </Stack>
+                        <Stack direction={wide ? "row" : "column"}
+                               spacing={wide ? 1 : 1.25}
+                               sx={{flex: wide ? "2 1 400px" : "none"}}>
+                            <Box sx={{flex: 1, minWidth: 0,
+                                      ...changedSx(changed("country"))}}>
+                                <CountryField
+                                    code={country}
+                                    countries={countries}
+                                    send={(code) => send({country_code: code})}
+                                    label={i18n.t("score_country")}
+                                />
+                            </Box>
+                            <RegionField
+                                code={text(fields(player.state).code)}
+                                regions={country ? regions : []}
+                                send={(code) => send({state_code: code})}
+                                changed={changed("state")}
+                            />
+                        </Stack>
                     </Stack>
-                    <Box sx={changedSx(changed("country"))}>
-                        <CountryField
-                            code={country}
-                            countries={countries}
-                            send={(code) => send({country_code: code})}
-                            label={i18n.t("score_country")}
-                        />
-                    </Box>
-                    <RegionField
-                        code={text(fields(player.state).code)}
-                        regions={country ? regions : []}
-                        send={(code) => send({state_code: code})}
-                        changed={changed("state")}
-                    />
                     {!picksOutside && <CharactersFailed characters={characters}/>}
                     <CharacterRows
                         team={team}
@@ -728,15 +742,17 @@ export function PlayerDetails({open, onToggle, team, slot, player, published,
                         actions={actions}
                         pick={!picksOutside}
                     />
-                    <StateLine
-                        label={i18n.t("score_note")}
-                        value={text(player.custom_textbox)}
-                        send={(value) => send({custom_textbox: value})}
-                        multiline
-                        changed={changed("custom_textbox")}
-                    />
-                    <Stack direction="row" alignItems="center">
+                    <Stack direction={wide ? "row" : "column"}
+                           spacing={wide ? 1 : 1.25}>
+                        <StateLine
+                            label={i18n.t("score_note")}
+                            value={text(player.custom_textbox)}
+                            send={(value) => send({custom_textbox: value})}
+                            multiline
+                            changed={changed("custom_textbox")}
+                        />
                         <Button color="error" size="small"
+                                sx={{alignSelf: wide ? "flex-end" : "flex-start"}}
                                 onClick={() => actions.clear(team, slot)}>
                             {i18n.t("score_clear_player")}
                         </Button>
@@ -750,7 +766,8 @@ export function PlayerDetails({open, onToggle, team, slot, player, published,
 // ── the player card ──
 
 export function PlayerCard({team, slot, slots, player, published, showSponsor,
-                            picksOutside, players, characters, game, actions}: {
+                            picksOutside, wide, detailsOpen, players, characters,
+                            game, actions}: {
     // The state team (the column), and the slot in it.
     team: number;
     slot: number;
@@ -763,12 +780,18 @@ export function PlayerCard({team, slot, slots, player, published, showSponsor,
     showSponsor: boolean;
     // There is room to pick the character in the card, not in the details.
     picksOutside: boolean;
+    // A large page (PlayerDetails).
+    wide: boolean;
+    // There is room for the details: open until the operator closes them.
+    detailsOpen: boolean;
     players: AutonaPlayerDbEntry[];
     characters: CharacterList;
     game: string;
     actions: PlayerActions;
 }) {
-    const [details, setDetails] = React.useState(false);
+    // null: as the page has room, until the heading is pressed.
+    const [chosen, setChosen] = React.useState<boolean | null>(null);
+    const details = chosen ?? detailsOpen;
     const send = React.useCallback(
         (sent: PlayerFieldsSent) => actions.sendFields(team, slot, sent),
         [actions, team, slot]);
@@ -841,7 +864,8 @@ export function PlayerCard({team, slot, slots, player, published, showSponsor,
             )}
             <PlayerDetails
                 open={details}
-                onToggle={() => setDetails((value) => !value)}
+                wide={wide}
+                onToggle={() => setChosen(!details)}
                 team={team}
                 slot={slot}
                 player={player}

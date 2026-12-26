@@ -204,10 +204,8 @@ test("in the smallest window BEST OF takes one line and the match fits", async (
 
     const label = await boxOf(page.getByText("BEST OF", {exact: true}));
     const choices = await boxOf(page.getByRole("group", {name: "BEST OF"}));
-    const status = await boxOf(page.getByTestId("score-best-of-status"));
     const middle = (box: Box) => box.y + box.height / 2;
     expect(Math.abs(middle(label) - middle(choices))).toBeLessThan(2);
-    expect(Math.abs(middle(status) - middle(choices))).toBeLessThan(2);
     // The teams one under the other, each score beside its player.
     const team1 = await boxOf(region(page, "Team 1"));
     const team2 = await boxOf(region(page, "Team 2"));
@@ -240,7 +238,9 @@ test("the length of a match is chosen with one press and reaches the state", asy
                             {data: {bestOf: 0}});
         await page.goto(serverUrl("/web/scoreboard"));
         const status = page.getByTestId("score-best-of-status");
-        await expect(status).toHaveText("Not set");
+        const none = page.getByRole("button", {name: "No BEST OF"});
+        await expect(none).toHaveAttribute("aria-pressed", "true");
+        await expect(status).toBeEmpty();
         await page.getByRole("button", {name: "BEST OF 5", exact: true}).click();
         await expect.poll(bestOf).toBe(5);
         await expect(status).toHaveText("First to 3");
@@ -250,6 +250,10 @@ test("the length of a match is chosen with one press and reaches the state", asy
         await page.keyboard.press("Enter");
         await expect.poll(bestOf).toBe(7);
         await expect(status).toHaveText("First to 4");
+
+        await none.click();
+        await expect.poll(bestOf).toBe(0);
+        await expect(status).toBeEmpty();
     } finally {
         await request.patch(serverUrl("/api/v1/scoreboards/1/match"),
                             {data: {bestOf: before ?? 0}});

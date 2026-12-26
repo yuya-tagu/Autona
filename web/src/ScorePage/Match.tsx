@@ -72,15 +72,15 @@ export function firstTo(bestOf: number): number {
 // ── BEST OF ──
 
 const BEST_OF_RANGE: [number, number] = [0, 99];
-const CHOICES = [3, 5];
+const CHOICES = [0, 3, 5];
 const OTHER = "other";
 
-// 3, 5, or a number typed in the place of "other". Without one the overlays
-// draw no games and nothing ends the match, and a set loaded without its own
-// keeps the match before's (`kept`): both are said in yellow beside it. A
-// press of the length already chosen confirms a kept one, as another one does
-// once it is taken (`onConfirm`). `changed`: the stream has another. In one
-// line below sm, in two in the match card's middle column from sm up.
+// None ("-": the overlays draw no games and nothing ends the match), 3, 5, or
+// a number typed in the place of "other". A set loaded without its own keeps
+// the match before's (`kept`), said in yellow beside it. A press of the length
+// already chosen confirms a kept one, as another one does once it is taken
+// (`onConfirm`). `changed`: the stream has another. In one line below sm, in
+// two in the match card's middle column from sm up.
 export function BestOfField({value, kept, changed, onConfirm, send}: {
     value: number;
     kept: boolean;
@@ -100,11 +100,10 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
             input?.select();
         }
     }, [typing]);
-    const other = typing || (shown > 0 && !CHOICES.includes(shown));
+    const other = typing || !CHOICES.includes(shown);
     // Not said of a choice on its way.
     const stillKept = kept && shown === value;
-    const noted = shown === 0 || stillKept;
-    const framed = noted || changed || shown !== value;
+    const framed = stillKept || changed || shown !== value;
     const statusId = React.useId();
 
     return (
@@ -138,7 +137,7 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                     gridArea: "choices",
                     "& .MuiToggleButton-root": {
                         flex: {sm: 1},
-                        minWidth: 44,
+                        minWidth: 40,
                         height: COMPACT_HEIGHT,
                         py: 0,
                         fontWeight: 700,
@@ -153,9 +152,10 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
             >
                 {CHOICES.map((choice) => (
                     <ToggleButton key={choice} value={choice}
-                                  aria-label={i18n.t("score_best_of_n",
-                                                     {n: choice})}>
-                        {choice}
+                                  aria-label={choice === 0
+                                      ? i18n.t("score_best_of_none")
+                                      : i18n.t("score_best_of_n", {n: choice})}>
+                        {choice === 0 ? "-" : choice}
                     </ToggleButton>
                 ))}
                 {other ? (
@@ -170,7 +170,8 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                                  onConfirm();
                              }
                          }}
-                         sx={{flex: {sm: 1}, ml: "-1px",
+                         sx={{flex: {sm: 1}, width: {xs: 64, sm: "auto"},
+                              ml: "-1px",
                               ...(framed ? CHANGED_SX : {})}}>
                         <RangeField
                             label={i18n.t("score_best_of_other_field")}
@@ -183,7 +184,7 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                             buttons={false}
                             width="100%"
                             send={async (next) => choose(next)}
-                            sx={{minWidth: 64, "& .MuiOutlinedInput-root": {
+                            sx={{minWidth: 56, "& .MuiOutlinedInput-root": {
                                 borderTopLeftRadius: 0,
                                 borderBottomLeftRadius: 0,
                             }}}
@@ -202,10 +203,10 @@ export function BestOfField({value, kept, changed, onConfirm, send}: {
                 noWrap
                 data-testid="score-best-of-status"
                 sx={{gridArea: "status", textAlign: {sm: "right"},
-                     color: noted ? "warning.main" : "text.secondary",
-                     fontWeight: noted ? 700 : 400}}
+                     color: stillKept ? "warning.main" : "text.secondary",
+                     fontWeight: stillKept ? 700 : 400}}
             >
-                {shown === 0 ? i18n.t("score_best_of_unset")
+                {shown === 0 ? null
                     : stillKept ? i18n.t("score_best_of_kept")
                     : i18n.t("score_first_to", {n: firstTo(shown)})}
             </Typography>

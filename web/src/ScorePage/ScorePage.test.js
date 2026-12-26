@@ -1895,17 +1895,19 @@ test("a name and a score the stream does not show yet are marked", async () => {
 
 // ── a wide page ──────────────────────────────────────────────────────────
 
+// jsdom has none: `answer` tells which queries match.
+const mediaQueries = (answer) => (query) => ({
+    matches: answer(query), addEventListener: () => undefined,
+    removeEventListener: () => undefined});
+
 test("with room, one player's characters are in the card, and their failure too",
      async () => {
-    // jsdom has none: every query is answered yes.
-    window.matchMedia = () => ({matches: true, addEventListener: () => undefined,
-                                removeEventListener: () => undefined});
+    window.matchMedia = mediaQueries(() => true);
     try {
         await renderPage();
         expect(within(card(1)).getByRole("combobox",
                                          {name: i18n.t("score_character")}))
             .toBeEnabled();
-        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "false");
 
         // Another game, its list not read.
         refuse["/api/v1/characters"] = {status: 500, code: "X"};
@@ -1916,10 +1918,44 @@ test("with room, one player's characters are in the card, and their failure too"
         const failed = await within(card(1)).findByText(
             i18n.t("top8_characters_unavailable"));
         expect(failed).toBeVisible();
-        // Once: not again in the details.
-        await openDetails(1);
+        // Once: not again in the details, open there.
+        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "true");
         expect(within(card(1)).getAllByText(
             i18n.t("top8_characters_unavailable"))).toHaveLength(1);
+    } finally {
+        delete window.matchMedia;
+    }
+});
+
+test("on a large page the details are open until they are closed", async () => {
+    window.matchMedia = mediaQueries(() => true);
+    try {
+        await renderPage();
+        expect(within(card(1)).getByRole("textbox",
+                                         {name: i18n.t("score_twitter")}))
+            .toBeInTheDocument();
+        fireEvent.click(detailsToggle(1));
+        await settle(1000);
+        await settle();
+        expect(detailsToggle(1)).toHaveAttribute("aria-expanded", "false");
+        expect(detailsToggle(2)).toHaveAttribute("aria-expanded", "true");
+    } finally {
+        delete window.matchMedia;
+    }
+});
+
+test("several players a team have their details open on a high page only",
+     async () => {
+    window.matchMedia = mediaQueries((query) => !query.includes("height"));
+    server.pending[1].board = board({players: [[slot(), slot()], [slot()]]});
+    try {
+        await renderPage();
+        const open = (team, slotNumber) =>
+            within(card(team, slotNumber)).getByRole(
+                "button", {name: i18n.t("score_details")})
+                .getAttribute("aria-expanded");
+        expect([open(1, 1), open(1, 2), open(2, 1)])
+            .toEqual(["false", "false", "true"]);
     } finally {
         delete window.matchMedia;
     }
@@ -1933,12 +1969,17 @@ const bestOfButton = (n) => within(bestOfGroup()).getByRole(
     "button", {name: i18n.t("score_best_of_n", {n})});
 const bestOfStatus = () => screen.getByTestId("score-best-of-status");
 
-test("BEST OF is 3, 5 or another; none set is said", async () => {
+const noBestOfButton = () => within(bestOfGroup()).getByRole(
+    "button", {name: i18n.t("score_best_of_none")});
+
+test("BEST OF is none, 3, 5 or another", async () => {
     await renderPage();
     expect(within(bestOfGroup()).getAllByRole("button")
         .map((one) => one.textContent))
-        .toEqual(["3", "5", i18n.t("score_best_of_other")]);
-    expect(bestOfStatus()).toHaveTextContent(i18n.t("score_best_of_unset"));
+        .toEqual(["-", "3", "5", i18n.t("score_best_of_other")]);
+    // None set is a choice as the others are, not told apart.
+    expect(noBestOfButton()).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toBeEmptyDOMElement();
     expect(bestOfButton(3)).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(bestOfButton(5));
@@ -1947,6 +1988,15 @@ test("BEST OF is 3, 5 or another; none set is said", async () => {
     expect(bestOfStatus()).toHaveTextContent(i18n.t("score_first_to", {n: 3}));
     await settle();
     expect(writes("PATCH", `${BOARD}/1/match`)).toEqual([{bestOf: 5}]);
+
+    server.pending[1].board = board({bestOf: 5});
+    await notify("scoreboard_pending", {board: 1, dirty: true});
+    fireEvent.click(noBestOfButton());
+    expect(noBestOfButton()).toHaveAttribute("aria-pressed", "true");
+    expect(bestOfStatus()).toBeEmptyDOMElement();
+    await settle();
+    expect(writes("PATCH", `${BOARD}/1/match`))
+        .toEqual([{bestOf: 5}, {bestOf: 0}]);
 });
 
 test("another BEST OF is typed in the place of its button", async () => {

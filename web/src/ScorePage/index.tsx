@@ -135,6 +135,8 @@ import {
 export const POST_READ_DEBOUNCE_MS = 300;
 // How much wider than sm the page is where a character is picked in the card.
 const ROOMY_MORE = 90;
+// The height from which several players a team have their details open.
+const TALL_PAGE = 900;
 const X_POST_URL = "https://twitter.com/intent/tweet?text=";
 // The page's own code for a :load whose slot the board does not have.
 const NO_SLOT = "NO_SLOT";
@@ -870,6 +872,10 @@ function ScoreContent() {
     // Room in a team's column to pick the character over the details.
     const roomy = useMediaQuery(theme.breakpoints.up(
         theme.breakpoints.values.sm + ROOMY_MORE));
+    // A large page: the players' details need not be folded away. With
+    // several players a team they take its height too.
+    const large = useMediaQuery(theme.breakpoints.up("lg"));
+    const tall = useMediaQuery(`(min-height: ${TALL_PAGE}px)`);
 
     // ── the X post's text, read ahead ──
 
@@ -1456,6 +1462,8 @@ function ScoreContent() {
                             : fields(fields(shownTeam.player)[slot])}
                         showSponsor={showSponsor}
                         picksOutside={roomy && slots.length === 1}
+                        wide={large}
+                        detailsOpen={large && (slots.length === 1 || tall)}
                         players={players}
                         characters={characters}
                         game={codename}
