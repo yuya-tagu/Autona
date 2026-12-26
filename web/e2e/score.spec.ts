@@ -292,18 +292,21 @@ test("the desktop's 反映 is beside the match in any window; discard restores t
     for (const [width, height] of [[480, 640], [640, 560], [1096, 720],
                                    [1920, 1080]]) {
         await page.setViewportSize({width, height});
-        const undo = await boxOf(discard);
-        const publish = await boxOf(apply);
-        expect(Math.abs(publish.y - undo.y)).toBeLessThan(2);
-        expect(publish.x).toBeGreaterThanOrEqual(undo.x + undo.width);
-        inside(publish, {x: 0, y: 0, width, height});
-        // Under the scores, not at the window's edge: in their column, or
-        // (stacked) right under the match.
-        const reset = await boxOf(page.getByRole("button", {name: "スコアリセット"}));
-        expect(publish.y - (reset.y + reset.height)).toBeLessThan(80);
-        if (width >= 600) {
-            inside(publish, {...reset, y: 0, height});
-        }
+        // Once the details, open on a large page only, have folded.
+        await expect(async () => {
+            const undo = await boxOf(discard);
+            const publish = await boxOf(apply);
+            expect(Math.abs(publish.y - undo.y)).toBeLessThan(2);
+            expect(publish.x).toBeGreaterThanOrEqual(undo.x + undo.width);
+            inside(publish, {x: 0, y: 0, width, height});
+            // Under the scores, not at the window's edge: in their column, or
+            // (stacked) right under the match.
+            const reset = await boxOf(page.getByRole("button", {name: "スコアリセット"}));
+            expect(publish.y - (reset.y + reset.height)).toBeLessThan(80);
+            if (width >= 600) {
+                inside(publish, {...reset, y: 0, height});
+            }
+        }).toPass({timeout: 5000});
         await noSideScroll(page);
     }
     // 反映 is the running match's: not where the next one is prepared.
@@ -326,6 +329,7 @@ test("the desktop's 反映 is beside the match in any window; discard restores t
     await setBestOf(0);
     await expect(discard).toBeDisabled();
     await expect(apply).toBeDisabled();
+    await page.unrouteAll({behavior: "wait"});
 });
 
 test("the next match is prepared while the running one goes on, then started", async ({page, context, request}) => {
@@ -437,6 +441,9 @@ test("反映 stays in sight while a longer match scrolls", async ({page, request
                 .style.getPropertyValue("--page-bar-height"))).toBe("");
         }
     } finally {
+        // The page reads /pending again for what is put back: not through
+        // the route, which would still be answering when the test ends.
+        await page.unrouteAll({behavior: "wait"});
         await setPlayers(request, before);
     }
 });
