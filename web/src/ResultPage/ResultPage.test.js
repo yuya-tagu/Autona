@@ -800,8 +800,8 @@ test("the buttons of a rank that is read-only do not move it", async () => {
     fireEvent.click(moveButton(2, "down"));
     await settle();
 
-    expect(spin(1, "up")).toBeDisabled();
-    expect(spin(1, "down")).toBeDisabled();
+    expect(spin(2, "up")).toBeDisabled();
+    expect(spin(2, "down")).toBeDisabled();
     release();
     await settle();
     await settle(READ_DEBOUNCE_MS);
@@ -1053,6 +1053,43 @@ test("a change of the state during the first load is read once it has loaded",
         `${i18n.t("result_from_scoreboard")}: Peach`)).toBeInTheDocument();
 });
 
+test("a player on a board is read again only when a row has the name",
+     async () => {
+    const board = (name, character, country = "JP") => ({"1": {team: {
+        "1": {player: {"1": {name, country: {code: country},
+                             character: {"1": {en_name: character}}}}},
+        "2": {player: {"1": {name: "Zed", character: {}}}},
+    }}});
+    const rows = {
+        result_players: {"1": {name: "Alpha"}, "2": {name: ""}},
+        result_teams: {"1": {name: "Reds", members: [{name: "Mia"}]}},
+    };
+    setState({...rows, score: board("Other", "Peach")});
+    await renderPage();
+    await settle(PREVIEW_DEBOUNCE_MS);
+    const count = () => [reads(RESULT), previews()];
+    const follow = async (score) => {
+        const before = count();
+        setState({...rows, score});
+        await settle(READ_DEBOUNCE_MS);
+        await settle(PREVIEW_DEBOUNCE_MS);
+        await settle();
+        return count().map((now, index) => now - before[index]);
+    };
+
+    // Nobody's row: another set, another character, a player without a name.
+    expect(await follow(board("Someone", "Bowser"))).toEqual([0, 0]);
+    expect(await follow(board("", "Bowser"))).toEqual([0, 0]);
+    // A row's, told as core tells them (trimmed, in any case).
+    expect(await follow(board(" ALPHA ", "Peach"))).toEqual([1, 1]);
+    expect(await follow(board(" ALPHA ", "Bowser"))).toEqual([1, 1]);
+    expect(await follow(board(" ALPHA ", "Bowser", "US"))).toEqual([1, 1]);
+    // A member's.
+    expect(await follow(board("Mia", "Bowser"))).toEqual([1, 1]);
+    // And gone again.
+    expect(await follow(board("Other", "Peach"))).toEqual([1, 1]);
+});
+
 test("changes during a read are one more read", async () => {
     await renderPage();
     const before = reads(RESULT);
@@ -1161,9 +1198,9 @@ test("a drop that moves nothing and a drag from elsewhere write nothing",
     expect(writes("POST", `${RESULT}:reorder`)).toEqual([]);
 });
 
-test("the fields wait for a move's answer and the read after it, the moves do not",
+test("the fields of the rows that move wait for its answer and the read after it, the moves do not",
      async () => {
-    world.players[0].characters[0] = {en_name: "Peach", skin: 0};
+    world.players[1].characters[0] = {en_name: "Peach", skin: 0};
     await renderPage();
     const release = hold("POST", `${RESULT}:reorder`);
 
@@ -1172,11 +1209,12 @@ test("the fields wait for a move's answer and the read after it, the moves do no
 
     // Read-only, not disabled: a focused field that is disabled never hears it
     // lost the focus.
-    expect(field(1, "result_name")).toHaveAttribute("readonly");
-    expect(field(1, "result_name")).toBeEnabled();
-    expect(field(1, "result_rank")).toHaveAttribute("readonly");
-    expect(combo(1, "result_character_1")).toHaveAttribute("readonly");
-    fireEvent.mouseDown(within(row(1)).getByLabelText(
+    expect(field(2, "result_name")).toHaveAttribute("readonly");
+    expect(field(2, "result_name")).toBeEnabled();
+    expect(field(2, "result_rank")).toHaveAttribute("readonly");
+    expect(field(3, "result_name")).toHaveAttribute("readonly");
+    expect(combo(2, "result_character_1")).toHaveAttribute("readonly");
+    fireEvent.mouseDown(within(row(2)).getByLabelText(
         i18n.t("result_color", {number: 1}), {selector: "[role=combobox]"}));
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(moveButton(4, "down")).toBeEnabled();
@@ -1184,13 +1222,30 @@ test("the fields wait for a move's answer and the read after it, the moves do no
     release();
     await settle();
     // Answered, not read yet.
-    expect(field(1, "result_name")).toHaveAttribute("readonly");
+    expect(field(2, "result_name")).toHaveAttribute("readonly");
 
     await settle(READ_DEBOUNCE_MS);
     await settle();
 
-    expect(field(1, "result_name")).not.toHaveAttribute("readonly");
-    expect(combo(1, "result_character_1")).not.toHaveAttribute("readonly");
+    expect(field(2, "result_name")).not.toHaveAttribute("readonly");
+    expect(combo(2, "result_character_1")).not.toHaveAttribute("readonly");
+});
+
+test("a row that only changes its rank by a move waits as well", async () => {
+    // Two in 7th place: a move ranks every row by its place.
+    world.players[7].rank = 7;
+    await renderPage();
+    const release = hold("POST", `${RESULT}:reorder`);
+
+    fireEvent.click(moveButton(2, "down"));
+    await settle();
+
+    expect([1, 2, 3, 4, 5, 6, 7, 8].filter(
+        (slot) => field(slot, "result_rank").readOnly)).toEqual([2, 3, 8]);
+    release();
+    await settle();
+    await settle(READ_DEBOUNCE_MS);
+    await settle();
 });
 
 test("a move refused gives the fields back", async () => {
@@ -1202,7 +1257,37 @@ test("a move refused gives the fields back", async () => {
     await settle(READ_DEBOUNCE_MS);
     await settle();
 
+    expect(field(2, "result_name")).not.toHaveAttribute("readonly");
+});
+
+test("the rows a move leaves where they are can be edited meanwhile, after it",
+     async () => {
+    await renderPage();
+    const release = hold("POST", `${RESULT}:reorder`);
+
+    fireEvent.click(moveButton(2, "down"));
+    await settle();
     expect(field(1, "result_name")).not.toHaveAttribute("readonly");
+    expect(field(4, "result_name")).not.toHaveAttribute("readonly");
+    await type(field(4, "result_name"), "Delta");
+    // One request at a time: the edit waits for the move.
+    expect(writes("PATCH", `${RESULT}/players/4`)).toEqual([]);
+
+    // The next move's rows stop too, the first one's still do.
+    fireEvent.click(moveButton(6, "up"));
+    await settle();
+    expect([1, 2, 3, 4, 5, 6, 7, 8].filter(
+        (slot) => field(slot, "result_name").readOnly)).toEqual([2, 3, 5, 6]);
+
+    release();
+    await settle();
+    await settle();
+    expect(writes("PATCH", `${RESULT}/players/4`)).toEqual([{name: "Delta"}]);
+
+    await settle(READ_DEBOUNCE_MS);
+    await settle();
+    expect([1, 2, 3, 4, 5, 6, 7, 8].filter(
+        (slot) => field(slot, "result_name").readOnly)).toEqual([]);
 });
 
 test("what is being typed goes to its row ahead of the move", async () => {

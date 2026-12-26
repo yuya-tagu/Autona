@@ -57,6 +57,7 @@ def _in_work_dir(monkeypatch):
     # refreshes of this module's own.
     monkeypatch.setattr(StatsService, "fetcher", None)
     monkeypatch.setattr(StatsService, "_generations", {})
+    monkeypatch.setattr(StatsService, "_answers", {})
     monkeypatch.setattr(StatsService, "_queuedTeams", {})
     yield
     # Unset first, then join: the Unset is itself a save cycle, and a still
@@ -845,6 +846,347 @@ def test_teams_changed_without_a_fetcher_runs_now():
     assert SM.Get(f"{PREFIX}.recent_sets") == {"state": "done", "sets": []}
     assert SM.Get(f"{PREFIX}.last_sets.1") == {}
     assert StatsService._queuedTeams == {}
+
+
+# ── a swap: the answers change sides (SwapSides) ─────────────────────────
+
+A, B = [1, 10], [2, 20]
+_EVERYTHING = {("recent_sets", None), ("last_sets", 1), ("last_sets", 2),
+               ("history_sets", 1), ("history_sets", 2)}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The monotonic clock the notes are dated with, moved by hand."""
+    from types import SimpleNamespace
+    now = SimpleNamespace(value=1000.0)
+    monkeypatch.setattr("src.core.StatsService.time",
+                        SimpleNamespace(monotonic=lambda: now.value))
+    return now
+
+
+@pytest.fixture
+def tournament():
+    """The loaded event's URL, put back afterwards."""
+    previous = SM.Get("tournamentInfo.url")
+    SM.Set("tournamentInfo.url", "https://www.start.gg/tournament/t/event/e")
+    yield
+    if previous is None:
+        SM.Unset("tournamentInfo.url")
+    else:
+        SM.Set("tournamentInfo.url", previous)
+
+
+def _payload(kind, args, **extra):
+    """What the provider answers `kind` asked with `args`: rows that name
+    the player (or both, in order) they are about."""
+    if kind == StatsService.RECENT_SETS:
+        ahead = args[0] == A
+        return {"request_time": 5, "sets": [
+            {"id": 1, "score": [3, 1] if ahead else [1, 3],
+             "winner": 0 if ahead else 1},
+            {"id": 2, "score": ["L", "W"] if ahead else ["W", "L"],
+             "winner": 1 if ahead else 0}], **extra}
+    playerId, team = args[:2]
+    if kind == StatsService.LAST_SETS:
+        return {"playerNumber": str(team),
+                "last_sets": [{"round_name": f"of {playerId[0]}"}], **extra}
+    return {"playerNumber": str(team),
+            "history_sets": [{"placement": playerId[0]}], **extra}
+
+
+def _answerAll(fetcher, skip=(), **extra):
+    """Answer every request not answered yet but the `skip` (statistic,
+    team) ones, and forget the requests."""
+    requests, fetcher.requests = fetcher.requests, []
+    kept = []
+    for kind, args, onResult in requests:
+        team = None if kind == StatsService.RECENT_SETS else args[1]
+        if (kind, team) in skip:
+            kept.append((kind, args, onResult))
+        else:
+            onResult(_payload(kind, args, **extra))
+    return kept
+
+
+def _statistics():
+    return {key: SM.Get(f"{PREFIX}.{key}")
+            for key in ("recent_sets", "last_sets", "history_sets")}
+
+
+def _exchangePlayers():
+    one = SM.Get(f"{PREFIX}.team.1.player.1.id")
+    SM.Set(f"{PREFIX}.team.1.player.1.id",
+           SM.Get(f"{PREFIX}.team.2.player.1.id"))
+    SM.Set(f"{PREFIX}.team.2.player.1.id", one)
+
+
+def _swap(service):
+    """What AutonaActions.SwapTeams does with the statistics."""
+    with SM.SaveBlock(), SM.lock:
+        _exchangePlayers()
+        left = service.SwapSides()
+    if left:
+        service.RefreshLater(left)
+    return left
+
+
+def _answered(fetcher, **extra):
+    """A 1v1 board of A and B with every statistic answered."""
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+    _answerAll(fetcher, **{"answered": True, **extra})
+    return service
+
+
+def _sides():
+    """Whose last sets / standings each side shows."""
+    return [(SM.Get(f"{PREFIX}.last_sets.{team}.1.round_name"),
+             SM.Get(f"{PREFIX}.history_sets.{team}.1.placement"))
+            for team in (1, 2)]
+
+
+def test_a_swap_exchanges_the_answers_and_fetches_nothing(
+        fetcher, clock, tournament):
+    service = _answered(fetcher)
+    assert _sides() == [("of 1", 1), ("of 2", 2)]
+
+    assert _swap(service) == set()
+
+    assert fetcher.later == [] and fetcher.asked() == []
+    assert _sides() == [("of 2", 2), ("of 1", 1)]
+    assert SM.Get(f"{PREFIX}.recent_sets") == {
+        "state": "done", "request_time": 5, "sets": [
+            {"id": 1, "score": [1, 3], "winner": 1},
+            {"id": 2, "score": ["W", "L"], "winner": 0}]}
+
+
+def test_the_exchanged_answers_are_what_a_fetch_would_have_written(
+        fetcher, clock, tournament):
+    service = _answered(fetcher)
+    _swap(service)
+    swapped = _statistics()
+
+    service.RefreshAll()
+    _answerAll(fetcher, answered=True)
+
+    assert swapped == _statistics()
+
+
+def test_two_swaps_put_everything_back(fetcher, clock, tournament):
+    service = _answered(fetcher)
+    before = _statistics()
+
+    assert _swap(service) == set()
+    assert _statistics() != before
+    assert _swap(service) == set()
+
+    assert _statistics() == before
+    assert fetcher.later == [] and fetcher.asked() == []
+
+
+def test_the_exchange_writes_new_values(fetcher, clock, tournament):
+    """The dicts already in the state can be the published state's, which
+    the next diff compares with: they are not changed."""
+    service = _answered(fetcher)
+    recent = SM.Get(f"{PREFIX}.recent_sets")
+
+    _swap(service)
+
+    assert recent["sets"][0] == {"id": 1, "score": [3, 1], "winner": 0}
+
+
+def test_a_player_with_no_sets_is_an_answer_too(fetcher, clock, tournament):
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+    requests, fetcher.requests = fetcher.requests, []
+    for kind, args, onResult in requests:
+        onResult({"request_time": 5, "sets": [], "answered": True}
+                 if kind == StatsService.RECENT_SETS else
+                 {"playerNumber": str(args[1]), kind: [], "answered": True})
+
+    assert _swap(service) == set()
+
+
+@pytest.mark.parametrize("extra", [{}, {"answered": False}],
+                         ids=["does not say", "failed"])
+def test_an_answer_that_is_not_known_to_be_one_is_fetched_again(
+        fetcher, clock, tournament, extra):
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+    _answerAll(fetcher, **extra)
+    before = _statistics()
+
+    assert _swap(service) == _EVERYTHING
+
+    # Untouched until asked again, once, in the order it has always been.
+    assert _statistics() == before
+    assert fetcher.asked() == [] and len(fetcher.later) == 1
+    fetcher.runLater()
+    assert fetcher.asked() == [
+        ("recent_sets", (B, A, 1386)),
+        ("last_sets", (B, 1)), ("history_sets", (B, 1, 1386)),
+        ("last_sets", (A, 2)), ("history_sets", (A, 2, 1386))]
+
+
+def test_a_swap_while_everything_is_fetched_asks_again(
+        fetcher, clock, tournament):
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+
+    assert _swap(service) == _EVERYTHING
+
+
+def test_what_is_being_asked_for_again_is_not_exchanged(
+        fetcher, clock, tournament):
+    """Answered once, then asked for again: the old answer is still shown
+    (last sets) or gone (loading), and either way no longer the one."""
+    service = _answered(fetcher)
+    service.Refresh(StatsService.RECENT_SETS)
+    service.Refresh(StatsService.LAST_SETS, 1)
+
+    assert _swap(service) == {("recent_sets", None), ("last_sets", 2)}
+    assert SM.Get(f"{PREFIX}.recent_sets.state") == "loading"
+
+
+def test_only_the_side_with_an_answer_is_moved(fetcher, clock, tournament):
+    """B's last sets are still being fetched when the sides are swapped:
+    A's go to side 2, B's are asked for again on side 1 -- and the answer
+    on its way for side 2 does not land on A's."""
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+    (_, _, late), = _answerAll(fetcher, skip={("last_sets", 2)},
+                               answered=True)
+
+    assert _swap(service) == {("last_sets", 1)}
+    assert _rounds(2) == ["of 1"]
+    late(_payload("last_sets", (B, 2), answered=True))
+    assert _rounds(2) == ["of 1"]
+
+    fetcher.runLater()
+    assert fetcher.asked() == [("last_sets", (B, 1))]
+    _answerAll(fetcher, answered=True)
+    assert _sides() == [("of 2", 2), ("of 1", 1)]
+    # Both sides have theirs again.
+    assert _swap(service) == set()
+
+
+def test_a_superseded_answer_does_not_land_on_an_exchanged_one(
+        fetcher, clock, tournament):
+    """Asked twice before the swap, the first answer arriving after it."""
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+    first, fetcher.requests = fetcher.requests, []
+    service.RefreshAll()
+    _answerAll(fetcher, answered=True)
+    _swap(service)
+    swapped = _statistics()
+
+    for kind, args, onResult in first:
+        onResult(_payload(kind, args, answered=True, request_time=9)
+                 if kind == StatsService.RECENT_SETS
+                 else _payload(kind, args, answered=True))
+    assert _statistics() == swapped
+    # Nor once the players are back where they were asked for.
+    _swap(service)
+    back = _statistics()
+    for kind, args, onResult in first:
+        onResult(_payload(kind, args, answered=True))
+    assert _statistics() == back
+
+
+def test_an_answer_is_exchanged_for_five_minutes(fetcher, clock, tournament):
+    """The age is the answer's: a swap does not make it younger."""
+    service = _answered(fetcher)
+    clock.value += 200
+    assert _swap(service) == set()
+    clock.value += 100
+    assert _swap(service) == set()
+    clock.value += 1
+    assert _swap(service) == _EVERYTHING
+
+
+def test_another_game_or_tournament_asks_again(fetcher, clock, tournament):
+    service = _answered(fetcher)
+    SM.Set("provider_videogame.id", 1)
+    assert _swap(service) == _EVERYTHING
+
+    SM.Set("provider_videogame.id", 1386)
+    service.RefreshAll()
+    _answerAll(fetcher, answered=True)
+    SM.Set("tournamentInfo.url", "https://www.start.gg/tournament/t/event/f")
+    assert _swap(service) == _EVERYTHING
+
+
+def test_the_tournament_is_the_one_loaded_when_it_was_asked(
+        fetcher, clock, tournament):
+    """Another event loaded while the fetch was out: the answer is the
+    first one's."""
+    _seedPairing(A, B)
+    service = _service()
+    service.RefreshAll()
+    SM.Set("tournamentInfo.url", "https://www.start.gg/tournament/t/event/f")
+    _answerAll(fetcher, answered=True)
+
+    assert _swap(service) == _EVERYTHING
+
+
+def test_a_team_board_asks_again(fetcher, clock, tournament):
+    _answered(fetcher)
+
+    assert _swap(_service(players=2)) == _EVERYTHING
+
+
+def test_another_player_asks_again_for_what_is_theirs(
+        fetcher, clock, tournament):
+    """The id written with nothing asked for: only the other player's
+    answers are still somebody's."""
+    service = _answered(fetcher)
+    SM.Set(f"{PREFIX}.team.2.player.1.id", [3, 30])
+
+    assert _swap(service) == {
+        ("recent_sets", None), ("last_sets", 1), ("history_sets", 1)}
+    assert _rounds(2) == ["of 1"]
+
+
+def test_a_cleared_statistic_is_asked_for_again(fetcher, clock, tournament):
+    """The next match's clears (NextMatchService) ask for nothing."""
+    service = _answered(fetcher)
+    service.ClearRecentSets()
+    service.ClearLastSets(1)
+    service.ClearHistorySets(2)
+
+    assert _swap(service) == {
+        ("recent_sets", None), ("last_sets", 2), ("history_sets", 1)}
+
+
+def test_asking_again_is_a_fetch_whatever_was_answered(
+        fetcher, clock, tournament):
+    """The exchange is the swap's alone: the other triggers fetch."""
+    service = _answered(fetcher)
+
+    service.TeamsChanged((1, 2))
+    fetcher.runLater()
+    assert len(fetcher.asked()) == 5
+    fetcher.requests.clear()
+    service.RefreshAll()
+    assert len(fetcher.asked()) == 5
+
+
+def test_an_unpublished_board_has_nothing_to_exchange(
+        fetcher, clock, tournament, monkeypatch):
+    service = _answered(fetcher)
+    monkeypatch.setattr(SM, "IsUnpublished",
+                        staticmethod(lambda prefix: prefix == PREFIX))
+
+    assert _swap(service) == set()
+    assert fetcher.later == []
 
 
 # ── the slot's writes announce (PlayerService.Announce) ──────────────────

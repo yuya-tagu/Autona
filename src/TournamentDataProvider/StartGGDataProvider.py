@@ -134,7 +134,8 @@ class StartGGDataProvider(TournamentDataProvider):
     # ── requests in parallel (ADR-005 S3f-3) ─────────────────────────────
     #
     # The requests one fetch makes in parallel -- a set's two APIs, the
-    # pages of the set list, a head-to-head's ten pages -- run on the task
+    # pages of the set list and of the entrants, a head-to-head's ten pages
+    # -- run on the task
     # executor's fan-out lane, and the fetch waits for them. The fetch is a
     # job (or runs on a thread of its own: a web request, a test), and a
     # job may wait on the fan-out lane: it always drains (TaskExecutor).
@@ -168,12 +169,16 @@ class StartGGDataProvider(TournamentDataProvider):
     # so a long list neither bursts wider than it did before S3f-3 nor takes
     # the whole lane from the other fetches' requests.
     _SETS_FETCH_WORKERS = 4
+    # The entrants' pages likewise. They come with a tournament's load, when
+    # its set list may be on its way too: the two together leave a thread of
+    # the lane to a set's load and the statistics.
+    _ENTRANTS_FETCH_WORKERS = 3
 
     @staticmethod
     def _FetchPages(executor, pages, fetch, onPage, cancel_event, task_name,
-                    deadline=None):
+                    deadline=None, workers=_SETS_FETCH_WORKERS):
         """Request `fetch(page)` for every page of `pages` on `executor`'s
-        fan-out lane, at most _SETS_FETCH_WORKERS at a time, and hand each answer to
+        fan-out lane, at most `workers` at a time, and hand each answer to
         `onPage(page, answer)` on this thread as it lands (in the order
         they land; None for a request that raised or that the shutdown
         cancelled). Once `cancel_event` is set it returns at the next
@@ -194,8 +199,7 @@ class StartGGDataProvider(TournamentDataProvider):
         landed = queue.SimpleQueue()
         inFlight = 0
         while True:
-            while waiting and \
-                    inFlight < StartGGDataProvider._SETS_FETCH_WORKERS:
+            while waiting and inFlight < workers:
                 page = waiting.popleft()
                 future = executor.submit_fanout(
                     fetch, page, task_name=f"{task_name}[{page}]")
@@ -2191,10 +2195,12 @@ class StartGGDataProvider(TournamentDataProvider):
                 set_data.append(player_set)
 
             callback.emit(
-                {"playerNumber": playerNumber, "last_sets": set_data})
+                {"playerNumber": playerNumber, "last_sets": set_data,
+                 "answered": _WasAnswered(data)})
         except Exception:
             logger.error(traceback.format_exc())
-            callback.emit({"playerNumber": playerNumber, "last_sets": []})
+            callback.emit({"playerNumber": playerNumber, "last_sets": [],
+                           "answered": False})
 
     def GetPlayerHistoryStandings(self, playerID, playerNumber, gameType, callback, progress_callback, cancel_event):
         try:
@@ -2247,10 +2253,12 @@ class StartGGDataProvider(TournamentDataProvider):
                 set_data.append(player_history)
 
             callback.emit({"playerNumber": playerNumber,
-                          "history_sets": set_data})
+                          "history_sets": set_data,
+                          "answered": _WasAnswered(data)})
         except Exception:
             logger.error(traceback.format_exc())
-            callback.emit({"playerNumber": playerNumber, "history_sets": []})
+            callback.emit({"playerNumber": playerNumber, "history_sets": [],
+                           "answered": False})
 
     def GetRecentSets(self, id1, id2, videogame, callback, requestTime, progress_callback, cancel_event):
         executor = self._FanOut()
@@ -2306,8 +2314,8 @@ class StartGGDataProvider(TournamentDataProvider):
             directions = [answers[:pages], answers[pages:]]
 
             def results(pageAnswers):
-                for answer in pageAnswers:
-                    yield from answer
+                for sets, _answered in pageAnswers:
+                    yield from sets
 
             # The second direction's sets as before -- a set both found
             # keeps its entry and its place among the sets of one date --
@@ -2323,12 +2331,17 @@ class StartGGDataProvider(TournamentDataProvider):
                 and not isinstance(s.get("timestamp"), bool)]
             recentSets.sort(key=lambda s: s["timestamp"], reverse=True)
             logger.info("Recent sets size: " + str(len(recentSets)))
-            callback.emit({"sets": recentSets, "request_time": requestTime})
+            callback.emit({"sets": recentSets, "request_time": requestTime,
+                           "answered": all(answered
+                                           for _sets, answered in answers)})
         except Exception:
             logger.error(traceback.format_exc())
-            callback.emit({"sets": [], "request_time": requestTime})
+            callback.emit({"sets": [], "request_time": requestTime,
+                           "answered": False})
 
     def GetRecentSetsWorker(self, id1, id2, page, videogame, inverted, progress_callback, cancel_event):
+        """One page of GetRecentSets: (its sets, whether start.gg answered
+        it -- a page that failed has no sets either)."""
         try:
             recentSets = []
 
@@ -2432,18 +2445,15 @@ class StartGGDataProvider(TournamentDataProvider):
                         "phase_id": phaseIdentifier
                     }
                     recentSets.append(entry)
-            return recentSets
+            return recentSets, _WasAnswered(data)
         except Exception:
             logger.error(traceback.format_exc())
-            return []
+            return [], False
 
     def GetEntrantsWorker(self, eventSlug, progress_callback, cancel_event):
+        executor = self._FanOut()
         status_token = StatusService.Push("startgg_entrants")
         try:
-            page = 1
-            totalPages = 1
-            # final_data = QStandardItemModel()
-            players = []
             # Reset top_entrants cache at the start of a fresh fetch
             self.top_entrants = []
             # DB tags of every participant, handed to the player DB at
@@ -2454,8 +2464,8 @@ class StartGGDataProvider(TournamentDataProvider):
 
             def stopped():
                 # The app is shutting down, or another tournament was loaded
-                # (ADR-005 S3f-2): stop before each page (the page request
-                # in flight also stops, via cancel_event), saving and
+                # (ADR-005 S3f-2): no further page (the page requests in
+                # flight also stop, via cancel_event), saving and
                 # announcing nothing -- what the old pool thread did when the process
                 # ended mid-fetch. A replaced tournament's fetch kept paging
                 # and installed its players over the new tournament's.
@@ -2468,15 +2478,17 @@ class StartGGDataProvider(TournamentDataProvider):
                     return True
                 return False
 
-            while page <= totalPages:
-                if stopped():
-                    return
-                logger.info(str(page) + "/" + str(totalPages))
+            def report(done, pages):
+                # The page counted is the one being waited for.
+                page = min(done + 1, pages)
+                logger.info(f"{page}/{pages}")
                 StatusService.Update(
                     status_token, "startgg_entrants_page",
-                    {"page": page, "pages": totalPages},
-                    done=page - 1, total=totalPages)
-                data = self.QueryRequests(
+                    {"page": page, "pages": pages},
+                    done=done, total=pages)
+
+            def fetchPage(page):
+                return self.QueryRequests(
                     "https://www.start.gg/api/-/gql",
                     type=requests.post,
                     jsonParams={
@@ -2488,52 +2500,98 @@ class StartGGDataProvider(TournamentDataProvider):
                         "query": StartGGDataProvider.EntrantsQuery
                     },
                     # A replaced tournament's request stops retrying too,
-                    # freeing its job lane, instead of only between pages.
+                    # freeing its lane, instead of only between pages.
                     cancel_event=cancel_event,
                 )
 
-                totalPages = deep_get(
-                    data, "data.event.entrants.pageInfo.totalPages", 0)
+            def nodesOf(answer):
+                """An answer's entrants; None for a page that failed
+                (QueryRequests answers {} once its retries are spent)."""
+                return deep_get(answer, "data.event.entrants.nodes", None)
 
-                entrants = deep_get(data, "data.event.entrants.nodes", [])
+            def read(answer):
+                """The players of a page, and its teams for the stream's
+                title. Their seeds are known from here on: a set loaded
+                meanwhile takes them (player_seeds)."""
+                players = []
+                teams = []
+                entrants = nodesOf(answer) or []
                 logger.info("Entrants: " + str(len(entrants)))
 
-                for i, team in enumerate(entrants):
+                for team in entrants:
                     seed = team.get("initialSeedNum", 0)
-                    participants = team.get("participants", [])
-                    for j, entrant in enumerate(participants):
+                    first = None
+                    for entrant in team.get("participants", []):
                         playerData = StartGGDataProvider.ProcessEntrantData(
                             entrant)
                         playerData["seed"] = seed
                         self.player_seeds[playerData["id"]
                                           [0]] = playerData["seed"]
                         players.append(playerData)
-                        entrant_tags.add(PlayerDB.PlayerTag(playerData))
+                        first = first or playerData
                     # Capture entry-level info for stream title generation
                     # (one record per team/entrant, using first participant's
                     # gamerTag without sponsor prefix)
-                    if participants:
-                        first = StartGGDataProvider.ProcessEntrantData(participants[0])
+                    if first:
                         gamerTag = first.get("gamerTag") or first.get("name") or ""
-                        self.top_entrants.append({
+                        teams.append({
                             "seed": seed if seed else 999999,
                             "gamerTag": gamerTag
                         })
+                return players, teams
 
-                # Defer SaveDB / the change announcement per page — each is
-                # O(full DB), and the announcement rebuilds the completer
-                # model on the GUI thread. We flush once after all pages are
-                # done below.
-                PlayerDB.instance.AddPlayers(players, deferRefresh=True)
-                players = []
-
-                page += 1
-
-            # A request the shutdown or the cancel cut short answers {} (no
-            # pages), which ends the loop as if the event were done: still
-            # save nothing.
             if stopped():
                 return
+            report(0, 1)
+            # The first page says how many there are; the others are asked
+            # for several at a time, as the set list's are.
+            data = fetchPage(1)
+            totalPages = deep_get(
+                data, "data.event.entrants.pageInfo.totalPages", 0)
+            pages = {1: read(data)}
+            failed = []
+            if stopped():
+                return
+            if totalPages > 1:
+                report(1, totalPages)
+
+                def landed(page, answer):
+                    if nodesOf(answer) is None:
+                        failed.append(page)
+                    pages[page] = read(answer)
+                    report(len(pages), totalPages)
+
+                self._FetchPages(executor, range(2, totalPages + 1),
+                                 fetchPage, landed, cancel_event,
+                                 "start.gg entrants page",
+                                 workers=self._ENTRANTS_FETCH_WORKERS)
+
+            # The pages that failed once more, one at a time: a throttle
+            # during the burst would otherwise cost their entrants (as in
+            # GetMatches).
+            for page in sorted(failed):
+                if stopped():
+                    return
+                data = fetchPage(page)
+                if nodesOf(data) is None:
+                    logger.error(f"Entrants: page {page} of {totalPages} "
+                                 "failed; its entrants are missing")
+                pages[page] = read(data)
+
+            # A request the shutdown or the cancel cut short answers {} (no
+            # entrants), as one start.gg did not answer does: save nothing.
+            if stopped():
+                return
+
+            # In the pages' order, whatever order they landed in: the new
+            # players go into the database in it.
+            for page in sorted(pages):
+                players, teams = pages[page]
+                entrant_tags.update(map(PlayerDB.PlayerTag, players))
+                self.top_entrants.extend(teams)
+                # Defer SaveDB / the change announcement per page — each is
+                # O(full DB), and made once for all pages below.
+                PlayerDB.instance.AddPlayers(players, deferRefresh=True)
 
             # Persist once for the whole fetch. The entrant set is installed
             # first so the rebuilt completer proxy filters correctly from
@@ -2947,6 +3005,17 @@ class _OffsetLookups:
             return False
         self.remaining -= 1
         return True
+
+
+def _WasAnswered(answer):
+    """Whether start.gg answered a request at all: not QueryRequests' {}
+    (its retries are spent), nor a refusal (`errors`, with data null or
+    partial). The statistics' answers carry it as `answered`, which tells a
+    player with no sets from a fetch that failed (StatsService keeps only
+    the first across a swap)."""
+    return (isinstance(answer, dict)
+            and isinstance(answer.get("data"), dict)
+            and not answer.get("errors"))
 
 
 def _PhaseGroupOf(answer, operation, id):

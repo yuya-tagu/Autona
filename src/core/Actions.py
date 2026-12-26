@@ -916,8 +916,12 @@ class AutonaActions:
                     StateManager.Get(f"{prefix}.team.1.player.{slot}.id")
                     != StateManager.Get(f"{prefix}.team.2.player.{slot}.id")
                     for slot in slots)
-        if moved:
-            StatsService(board).TeamsChanged((1, 2))
+                # Their statistics change sides with them, in this save
+                # cycle; what cannot (see StatsService) is fetched again.
+                stats = StatsService(board)
+                left = stats.SwapSides() if moved else None
+        if left:
+            stats.RefreshLater(left)
         return True
 
     def SwapPlayers(self, board, team, first, second) -> bool:

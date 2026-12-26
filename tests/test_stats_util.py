@@ -392,6 +392,55 @@ def test_an_answer_after_a_swap_is_for_the_side_it_was_asked_for(
         ([1, 10], "2"), ([1, 10], "2", 1386)]
 
 
+def test_a_swap_exchanges_the_answers_without_asking_again(
+        autonaApp, startgg):
+    """The same two players: what start.gg answered for them (`answered`,
+    through the Qt transport) changes sides in the swap's own save cycle,
+    and nothing is fetched. Swapped back, everything is where it was."""
+    from src.core.Actions import AutonaActions
+
+    autonaApp.ready(1)
+    for team, name, playerId in ((1, "A", [1, 10]), (2, "B", [2, 20])):
+        assert WebOps.update_player(1, team, 1, {
+            "gamerTag": name, "id": playerId}) is True
+    autonaApp.settle()
+    for name, args, callback in list(startgg):
+        if name == "GetRecentSets":
+            _answerFromAWorker(callback, {
+                "sets": [{"id": 1, "score": [3, 1], "winner": 0}],
+                "request_time": 5, "answered": True})
+        elif name == "GetLastSets":
+            _answerFromAWorker(callback, {
+                "playerNumber": args[1], "answered": True,
+                "last_sets": [{"round_name": f"player {args[0][0]}"}]})
+        else:
+            _answerFromAWorker(callback, {
+                "playerNumber": args[1], "answered": True,
+                "history_sets": [{"placement": args[0][0]}]})
+    autonaApp.settle()
+    startgg.clear()
+    keys = ("recent_sets", "last_sets", "history_sets")
+    before = {key: autonaApp.get(f"score.1.{key}") for key in keys}
+
+    assert AutonaActions.instance.SwapTeams(1) is True
+    autonaApp.settle()
+
+    assert startgg == []
+    assert autonaApp.get("score.1.recent_sets") == {
+        "state": "done", "request_time": 5,
+        "sets": [{"id": 1, "score": [1, 3], "winner": 1}]}
+    assert autonaApp.get("score.1.last_sets.1.1.round_name") == "player 2"
+    assert autonaApp.get("score.1.last_sets.2.1.round_name") == "player 1"
+    assert autonaApp.get("score.1.history_sets.1.1.placement") == 2
+    assert autonaApp.get("score.1.history_sets.2.1.placement") == 1
+
+    assert AutonaActions.instance.SwapTeams(1) is True
+    autonaApp.settle()
+
+    assert startgg == []
+    assert {key: autonaApp.get(f"score.1.{key}") for key in keys} == before
+
+
 # ── an unload racing the statistics' reads of the provider ───────────────
 
 class _VanishingProvider:
