@@ -372,6 +372,15 @@ paths:
   リスナーで配らない（LAN 有効時はトークンなしで LAN から読める）
 - **デザインのプレビュー（`web/src/CommentaryPage/DesignPane.tsx`）はプレビュー用のリスナーから読む**（`sandbox="allow-scripts allow-same-origin"`）。
   `previewPort` が無ければ iframe を出さない（同じオリジンに代えない）。iframe がフォーカスを持ったら外す
+- **プレビューのレイアウトに本体の画面を止めさせない・重くさせない**（利用者の自作デザインは何をするか分からない）:
+  - プレビューのリスナーの応答はすべて `Origin-Agent-Cluster: ?1` を持つ（`own_process`）。別ポートだけでは同じサイトなので Chromium は
+    本体のページと同じ描画プロセスに入れ、レイアウトの終わらないスクリプトがデスクトップの画面全体を止めた。効くのは `127.0.0.1` /
+    `localhost` だけ（LAN の `http://` は安全なコンテキストでない）。外さない
+  - iframe が頼んだ HTML にだけ `layout/include/preview_guard.js` を先頭に足す（`core/PreviewGuard`。ディスクのファイル・OBS・オフスクリーン
+    描画には足さない）。1 秒ごとの `autona:alive` と、`requestAnimationFrame` を約 30 回/秒にする 2 つだけ
+  - `DesignPane` は、`autona:alive` が 10 回分途切れた iframe を外して「もう一度表示」を出し（`useHung`）、ウィンドウがフォーカスも
+    ポインタも 60 秒持たなければ iframe を外して休止する（`useRest`。使うと読み直す）
+  - pin: `tests/test_preview_guard.py`・`tests/test_web_access.py`・`DesignPane.test.js`・`web/e2e/preview-guard.spec.ts`
 - **フレームからの `message` を受けるのは `DesignPane` だけ**（ADR-008 D3。`layout/include/autona.js` のエラーと `autona:ready`）。
   逆向き（ページ → フレーム）に送るのも `DesignPane` の `renderPayload`（契約 2 のテンプレート。ADR-008 D7 R2）だけで、形はちょうど
   `{type: "autona:render", serial, payload}`、宛先はプレビューのオリジン、`autona:ready` の後に serial ごとに 1 回。iframe の URL は
@@ -381,7 +390,8 @@ paths:
   - `event.source` がそのページの iframe の `contentWindow`（Board はデザインとポップアップの 2 枚）と一致し、`event.origin` がプレビューのオリジンのものだけ。
     別のフレーム・入れ子のフレーム・本体のオリジンからのものは捨てる
   - 形はちょうど `{type: "autona:ready" | "autona:error", contract, kind, message, source, line, column}`（`LayoutCheck.parseLayoutMessage`）と、
-    デザインのフレームからの `{type: "autona:rendered", contract: 2, serial, ok}`（`parseRenderedMessage`。「描画中…」を外すだけ）。
+    デザインのフレームからの `{type: "autona:rendered", contract: 2, serial, ok}`（`parseRenderedMessage`。「描画中…」を外すだけ）と、
+    `{type: "autona:alive", leaving}`（`parseAliveMessage`。途切れたら iframe を外すだけ）。
     キーの過不足・型の違いは捨てる。文字列は長さ・件数は数に上限を付け、**テキストとしてだけ**描く（HTML にしない）
   - メッセージで動くのは確認の欄の表示だけ（state・ナビゲーション・クリップボード・設定には触らない。コピーは利用者のクリック）
 

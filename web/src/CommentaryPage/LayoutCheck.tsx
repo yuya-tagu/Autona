@@ -119,6 +119,21 @@ export function parseLayoutMessage(data: unknown): LayoutMessage | null {
     };
 }
 
+// What layout/include/preview_guard.js posts, or null for anything else:
+// exactly {type: "autona:alive", leaving}.
+export function parseAliveMessage(data: unknown): {leaving: boolean} | null {
+    if (typeof data !== "object" || data === null || Array.isArray(data)
+            || Object.getPrototypeOf(data) !== Object.prototype) {
+        return null;
+    }
+    const record = data as Record<string, unknown>;
+    if (Object.keys(record).length !== 2 || record.type !== "autona:alive"
+            || typeof record.leaving !== "boolean") {
+        return null;
+    }
+    return {leaving: record.leaving};
+}
+
 // What autona.js posts once a frame drew a render (ADR-008 D7 R2), or null
 // for anything else: exactly {type: "autona:rendered", contract: 2, serial,
 // ok}.

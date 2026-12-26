@@ -3,9 +3,13 @@ import {act, fireEvent, render, screen, within} from "@testing-library/react";
 import i18n from "../i18n/config";
 import {BACKEND_PORT} from "../env";
 import DesignPane, {
+    ALIVE_CHECK_MS,
     HEALTH_PATH,
+    HUNG_AFTER_CHECKS,
     PREVIEW_SANDBOX,
     QUARANTINE_POLL_MS,
+    REST_AFTER_MS,
+    REST_CHECK_MS,
     SAMPLE_NAMES,
 } from "./DesignPane";
 import {
@@ -117,6 +121,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    jest.restoreAllMocks();
     focusWindow.mockRestore();
     jest.useRealTimers();
     delete global.fetch;
@@ -341,11 +346,12 @@ test("the page listens to messages only while it shows a preview", async () => {
     health = [200, {ok: true, data: {status: "ok", previewPort: PREVIEW_PORT}}];
     const view = render(<Pane/>);
     await settle();
-    const added = listen.mock.calls.filter(([type]) => type === "message");
-    expect(added).toHaveLength(1);
+    const messages = (spy) => spy.mock.calls
+        .filter(([type]) => type === "message").map(([, handler]) => handler);
+    // The check's and the guard's (useLayoutCheck, useHung).
+    expect(messages(listen)).toHaveLength(2);
     view.unmount();
-    expect(unlisten.mock.calls.filter(([type]) => type === "message")
-        .map(([, handler]) => handler)).toContain(added[0][1]);
+    expect(messages(unlisten)).toEqual(expect.arrayContaining(messages(listen)));
     listen.mockRestore();
     unlisten.mockRestore();
 });
@@ -944,4 +950,128 @@ test.each([
     await settle();
     expect(status()).toHaveTextContent(
         i18n.t("layout_check_drawing_template", {contract: 2}));
+});
+
+// ── a layout that stops or slows the PC ──────────────────────────────────
+
+const ALIVE = {type: "autona:alive", leaving: false};
+const HUNG_MS = ALIVE_CHECK_MS * HUNG_AFTER_CHECKS;
+
+function notice(key) {
+    return screen.queryByText(i18n.t(key));
+}
+
+function focusOf(value) {
+    return jest.spyOn(document, "hasFocus").mockImplementation(() => value);
+}
+
+test("a design that stopped saying it runs is taken out, and shown again on the button", async () => {
+    focusOf(true);
+    render(<Pane/>);
+    await settle();
+    const [before] = frames();
+    // It goes on as long as it says so.
+    for (let i = 0; i < 3; i++) {
+        post(before.contentWindow, ALIVE);
+        await settle(HUNG_MS - ALIVE_CHECK_MS);
+    }
+    expect(frames()).toEqual([before]);
+
+    await settle(ALIVE_CHECK_MS);
+    expect(frames()).toHaveLength(0);
+    expect(notice("commentary_preview_hung")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", {
+        name: i18n.t("commentary_preview_show_again")}));
+    await settle();
+    expect(frames()).toHaveLength(1);
+    expect(notice("commentary_preview_hung")).toBeNull();
+    // The new document has said nothing yet: nothing is expected of it.
+    await settle(HUNG_MS * 2);
+    expect(frames()).toHaveLength(1);
+});
+
+test("another design is shown after one that hung", async () => {
+    focusOf(true);
+    const {rerender} = render(<Pane/>);
+    await settle();
+    post(frames()[0].contentWindow, ALIVE);
+    await settle(HUNG_MS);
+    expect(frames()).toHaveLength(0);
+
+    rerender(<Pane design={PLAIN}/>);
+    await settle();
+    expect(frames()[0].getAttribute("src")).toContain("scoreboard_plain");
+    expect(notice("commentary_preview_hung")).toBeNull();
+});
+
+test.each([
+    ["left for another page", (frame) => post(
+        frame.contentWindow, {...ALIVE, leaving: true})],
+    ["out of sight", () => jest.spyOn(document, "visibilityState", "get")
+        .mockImplementation(() => "hidden")],
+])("a silent frame is not hung: %s", async (_why, quiet) => {
+    focusOf(true);
+    render(<Pane/>);
+    await settle();
+    post(frames()[0].contentWindow, ALIVE);
+    quiet(frames()[0]);
+    await settle(HUNG_MS * 3);
+    expect(frames()).toHaveLength(1);
+});
+
+test.each([
+    ["another origin", ALIVE, "http://localhost:1"],
+    ["another shape", {...ALIVE, more: 1}, PREVIEW],
+    ["no flag", {type: "autona:alive"}, PREVIEW],
+])("a sign of life of %s counts for nothing", async (_what, data, origin) => {
+    focusOf(true);
+    render(<Pane/>);
+    await settle();
+    post(frames()[0].contentWindow, data, origin);
+    await settle(HUNG_MS * 2);
+    expect(frames()).toHaveLength(1);
+});
+
+test("the preview rests while the window is not used and comes back with it", async () => {
+    const focus = focusOf(false);
+    render(<Pane/>);
+    await settle();
+    const [before] = frames();
+    await settle(REST_AFTER_MS - REST_CHECK_MS);
+    // The pointer over the window is a use of it.
+    fireEvent.pointerMove(window);
+    await settle(REST_AFTER_MS - REST_CHECK_MS);
+    expect(frames()).toEqual([before]);
+
+    await settle(REST_CHECK_MS * 2);
+    expect(frames()).toHaveLength(0);
+    expect(notice("commentary_preview_resting")).not.toBeNull();
+
+    focus.mockImplementation(() => true);
+    fireEvent.focus(window);
+    await settle();
+    expect(frames()).toHaveLength(1);
+    expect(notice("commentary_preview_resting")).toBeNull();
+    await settle(REST_AFTER_MS * 2);
+    expect(frames()).toHaveLength(1);
+});
+
+test("a template's render is posted again to the frame that came back", async () => {
+    focusOf(false);
+    render(<Live renderPayload={{payload: {n: 1}, serial: 1}}/>);
+    await settle();
+    post(preview().contentWindow, TEMPLATE_READY);
+    await settle(REST_AFTER_MS + REST_CHECK_MS);
+    expect(frames()).toHaveLength(0);
+
+    fireEvent.pointerMove(window);
+    await settle();
+    const frame = preview();
+    const posted = jest.spyOn(frame.contentWindow, "postMessage")
+        .mockImplementation(() => undefined);
+    post(frame.contentWindow, TEMPLATE_READY);
+    await settle();
+    expect(posted).toHaveBeenCalledWith(
+        {type: "autona:render", serial: 1, payload: {n: 1}}, PREVIEW);
 });

@@ -1719,6 +1719,43 @@ def test_the_preview_listener_serves_what_a_layout_reads(server):
         "/layout/scoreboard/index.html").status_code == 200
 
 
+def test_a_framed_preview_runs_guarded_in_its_own_process(server, tmp_path):
+    folder = tmp_path / "layout" / "mine"
+    folder.mkdir(parents=True)
+    page = b"<!doctype html><head></head>"
+    (folder / "index.html").write_bytes(page)
+    (folder / "index.js").write_bytes(b"1")
+    preview = _PreviewClient(server)
+    framed = {"Sec-Fetch-Dest": "iframe"}
+
+    response = preview.get("/layout/mine/index.html", headers=framed)
+    assert response.data == (
+        b'<!doctype html><head><script src="/layout/include/preview_guard.js">'
+        b"</script></head>")
+    # Another process than the page around it: Chromium keeps a site (this
+    # host, whatever the port) in one, unless the origin asks for its own.
+    assert response.headers["Origin-Agent-Cluster"] == "?1"
+    # Not the file: never kept, never a 304 of it.
+    assert response.cache_control.no_store
+    assert "ETag" not in response.headers
+    assert "Last-Modified" not in response.headers
+    assert preview.get("/layout/mine/index.html", headers={
+        **framed, "If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT",
+        "Range": "bytes=0-3"}).status_code == 200
+
+    # The off-screen renderer's document and the page's other files: as they
+    # are.
+    assert preview.get("/layout/mine/index.html", headers={
+        "Sec-Fetch-Dest": "document"}).data == page
+    assert preview.get("/layout/mine/index.js", headers={
+        "Sec-Fetch-Dest": "script"}).data == b"1"
+    # OBS's, from this server's own port.
+    own = _client(server).get("/layout/mine/index.html", headers={
+        "Sec-Fetch-Dest": "document"})
+    assert own.data == page
+    assert "Origin-Agent-Cluster" not in own.headers
+
+
 @pytest.mark.parametrize("headers", [
     {},
     # The preview's own page, as this server's own would be.
@@ -2081,7 +2118,7 @@ def test_the_preview_listener_is_what_the_shared_view_frames(server):
     response = _PreviewClient(server).get("/layout/scoreboard/index.html",
                                           headers=FRAMED)
     assert response.status_code == 200
-    assert response.get_data() == b"a file"
+    assert response.get_data().endswith(b"a file")
     assert "Content-Security-Policy" not in response.headers
     # Its own refusals are its own (PREVIEW_ONLY), framed or not.
     response = _PreviewClient(server).get("/web/board", headers=FRAMED)
