@@ -667,6 +667,150 @@ def test_the_entrants_fetch_stops_without_saving_or_announcing(
         assert done == []
 
 
+def _entrantsPages(startgg, monkeypatch, query):
+    """GetEntrantsWorker with `query(page)` as start.gg, for the pages of an
+    event (`_entrantsPage`). What it hands over, by what takes it."""
+    from src.AutonaPlayerDB import AutonaPlayerDB
+    from src.core.PlayerDB import PlayerDB
+
+    given = {"added": [], "saves": 0, "tags": None, "announced": 0}
+
+    def count(what):
+        given[what] += 1
+
+    monkeypatch.setattr(
+        PlayerDB.instance, "AddPlayers",
+        lambda players, deferRefresh=False: given["added"].extend(
+            player["gamerTag"] for player in players))
+    monkeypatch.setattr(PlayerDB.instance, "SaveDB", lambda: count("saves"))
+    monkeypatch.setattr(PlayerDB.instance, "NotifyChanged",
+                        lambda: count("announced"))
+    monkeypatch.setattr(
+        AutonaPlayerDB, "SetTournamentPlayers",
+        lambda tags, cancel_event=None: given.update(tags=set(tags)))
+    monkeypatch.setattr(
+        startgg, "QueryRequests",
+        lambda *args, jsonParams=None, **kwargs: query(
+            jsonParams["variables"]["page"]))
+    return given
+
+
+def _entrantsPage(page, pages):
+    """Two entrants of `page`: "P<page>a" and "P<page>b"."""
+    return {"data": {"event": {"entrants": {
+        "pageInfo": {"totalPages": pages},
+        "nodes": [{"initialSeedNum": page * 10 + place, "participants": [{
+            "player": {"id": page * 10 + place, "gamerTag": f"P{page}{name}"},
+            "user": {"id": page * 100 + place}}]}
+            for place, name in enumerate("ab")]}}}}
+
+
+def test_the_entrants_pages_are_asked_for_three_at_a_time(
+        startgg, executor, monkeypatch):
+    """The first page alone (it says how many there are), then the others
+    together, a set list's beside them leaving the lane a thread; what they
+    answer is taken in the pages' order, whichever landed first."""
+    jobs = executor()
+    assert (startgg._ENTRANTS_FETCH_WORKERS + startgg._SETS_FETCH_WORKERS
+            < jobs.FANOUT_WORKERS)
+    lock = threading.Lock()
+    three = threading.Barrier(3)
+    running, most = 0, 0
+
+    def query(page):
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+            alone = page == 1 and running == 1
+        try:
+            if page == 1:
+                assert alone
+            elif page <= 4:
+                three.wait(WAIT)  # breaks unless three are asked at once
+                time.sleep((5 - page) * 0.02)  # the last one lands first
+            return _entrantsPage(page, 7)
+        finally:
+            with lock:
+                running -= 1
+
+    given = _entrantsPages(startgg, monkeypatch, query)
+    startgg.GetEntrantsWorker("tournament/t/event/e", None, None)
+
+    names = [f"P{page}{name}" for page in range(1, 8) for name in "ab"]
+    assert most == 3
+    assert given["added"] == names
+    assert len(given["tags"]) == len(names)
+    assert [entrant["gamerTag"] for entrant in startgg.top_entrants] == names
+    assert (given["saves"], given["announced"]) == (1, 1)
+
+
+def test_a_page_s_seeds_are_known_before_the_last_page_lands(
+        startgg, executor, monkeypatch):
+    """A set loaded while the entrants are on their way takes its players'
+    seeds from the pages there are."""
+    executor()
+    seen = []
+
+    def query(page):
+        if page == 2:
+            seen.append(dict(startgg.player_seeds))
+        return _entrantsPage(page, 2)
+
+    _entrantsPages(startgg, monkeypatch, query)
+    startgg.GetEntrantsWorker("tournament/t/event/e", None, None)
+
+    assert seen == [{10: 10, 11: 11}]
+    assert startgg.player_seeds == {10: 10, 11: 11, 20: 20, 21: 21}
+
+
+@pytest.mark.parametrize("failure", [
+    {}, {"data": {"event": {"entrants": {"nodes": None}}}}],
+    ids=["no answer", "no nodes"])
+def test_an_entrants_page_that_failed_is_asked_for_once_more(
+        startgg, executor, monkeypatch, failure):
+    """Page 2 answers the second time, page 3 not at all: it costs its own
+    entrants, not the pages after it nor the save."""
+    executor()
+    asked = []
+
+    def query(page):
+        asked.append(page)
+        if page == 3 or (page == 2 and asked.count(2) == 1):
+            return failure
+        return _entrantsPage(page, 4)
+
+    given = _entrantsPages(startgg, monkeypatch, query)
+    startgg.GetEntrantsWorker("tournament/t/event/e", None, None)
+
+    assert sorted(asked[:4]) == [1, 2, 3, 4] and asked[4:] == [2, 3]
+    assert given["added"] == ["P1a", "P1b", "P2a", "P2b", "P4a", "P4b"]
+    assert (given["saves"], given["announced"]) == (1, 1)
+
+
+@pytest.mark.parametrize("ends", ["another tournament", "the app"])
+def test_entrants_pages_in_flight_are_dropped_when_the_fetch_ends(
+        startgg, executor, monkeypatch, ends):
+    """Another tournament loaded, or the app quit, while the later pages are
+    on their way: none of the entrants is taken, not even the first page's."""
+    jobs = executor()
+    cancel = threading.Event()
+
+    def query(page):
+        if page == 1:
+            return _entrantsPage(page, 9)
+        if ends == "the app":
+            jobs.stopping.set()
+        else:
+            cancel.set()
+        return {}  # what QueryRequests answers once it is stopped
+
+    given = _entrantsPages(startgg, monkeypatch, query)
+    startgg.GetEntrantsWorker("tournament/t/event/e", None, cancel)
+
+    assert given == {"added": [], "saves": 0, "tags": None, "announced": 0}
+
+
 def _fetchEntrants(startgg, monkeypatch, cancel, done, onTags=lambda: None,
                    onAnnounce=lambda: None):
     """GetEntrantsWorker over one page of three entrants (seeds 2, none, 1),
@@ -818,8 +962,9 @@ def test_the_parallel_requests_finish_with_the_job_lane_full(
     assert [future.exception() for future in futures] == [None] * len(kinds)
     assert all(isinstance(future.result(), dict)
                for future, kind in zip(futures, kinds) if kind == "set")
-    assert answers == [{"sets": [], "request_time": 7}] * kinds.count(
-        "recent sets")
+    assert answers == [
+        {"sets": [], "request_time": 7, "answered": False}] * kinds.count(
+            "recent sets")
     assert len(sentFrom) == 2 * kinds.count("set") \
         + 10 * kinds.count("recent sets")
     assert all(name.startswith(FANOUT_THREAD_PREFIX) for name in sentFrom)
@@ -935,7 +1080,7 @@ def test_the_head_to_head_releases_its_requests_once_answered(
     def worker(id1, id2, page, videogame, inverted, progress_callback,
                cancel_event):
         seen.append((cancel_event, cancel_event.is_set()))
-        return []
+        return [], True
 
     monkeypatch.setattr(startgg, "GetRecentSetsWorker", worker)
     answers = []
@@ -943,7 +1088,7 @@ def test_the_head_to_head_releases_its_requests_once_answered(
     startgg.GetRecentSets([1, 10], [2, 20], 1386,
                           SimpleNamespace(emit=answers.append), 7, None, None)
 
-    assert answers == [{"sets": [], "request_time": 7}]
+    assert answers == [{"sets": [], "request_time": 7, "answered": True}]
     assert len(seen) == 10
     assert [wasSet for _, wasSet in seen] == [False] * 10
     assert len({id(event) for event, _ in seen}) == 1

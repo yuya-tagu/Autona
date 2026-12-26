@@ -670,7 +670,7 @@ provider 実装（`src/TournamentDataProvider/` 配下、例: `HiveeDataProvider
 
 ### 7.10 新統計指標
 
-`src/core/StatsService.py` に算出・書き込み・取り直しのトリガー（`PlayerChanged` / `TeamsChanged` / `RefreshAll`）を足し、表示は `web/src/StatsPage/`。取得が要るなら `AutonaStatsUtil`（取得の輸送だけの Qt アダプタ）の fetcher に 1 メソッド足す。派生値は原則 read-only で、保存が要るときだけ state に置く（§3.1.2 の規則）。
+`src/core/StatsService.py` に算出・書き込み・取り直しのトリガー（`PlayerChanged` / `TeamsChanged` / `RefreshAll`）を足し、左右の入れ替えで取り直さずに移すなら `SwapSides` にも足し（答えに `answered` が要る）、表示は `web/src/StatsPage/`。取得が要るなら `AutonaStatsUtil`（取得の輸送だけの Qt アダプタ）の fetcher に 1 メソッド足す。派生値は原則 read-only で、保存が要るときだけ state に置く（§3.1.2 の規則）。
 
 ### 7.11 新アセット種別
 
