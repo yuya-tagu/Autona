@@ -63,7 +63,8 @@ from tests.test_board_operations import _setCharacters, _setPlayers
 from tests.test_player_slot_publish import slotEnv  # noqa: F401  (fixture)
 from tests.fixtures.player_slots.recording import digest, encode
 from tests.fixtures.stats.spies import StatsTriggers
-from tests.fixtures.write_recording import withoutNoOpCalls
+from tests.fixtures.write_recording import (
+    withoutGameWinners, withoutNoOpCalls)
 from tests.fixtures.player_apply.scenarios import (
     DB_PLAYERS, SCENARIOS, Cycles, Expected, Writes, byPlayer, collapsed,
     compact, normalise)
@@ -124,7 +125,8 @@ def _subtree(app, root):
     plus, readable, what a player load can move: the teams and the board's
     own scalars (the upset factor)."""
     with StateManager.lock:
-        value = deep_clone(StateManager.Get(root) or {})
+        value = deep_clone(
+            withoutGameWinners(StateManager.Get(root) or {}))
     exact = normalise(encode(_withTheRecordedRows(value)), app.dir)
     shown = {key: item for key, item in value.items()
              if key == "team" or not isinstance(item, (dict, list))}

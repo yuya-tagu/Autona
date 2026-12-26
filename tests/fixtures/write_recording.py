@@ -37,8 +37,8 @@ def encodeDelta(delta):
 def withoutGameWinners(value):
     """A state value, or the rows of a delta, without `game_winners`
     (AutonaActions._FollowGameWinners): the recordings of the board
-    operations, the set loads and the statistics are older than the key,
-    which tests/test_actions.py covers."""
+    operations, the player and set loads and the statistics are older than
+    the key, which tests/test_actions.py covers."""
     if isinstance(value, dict):
         return {key: withoutGameWinners(item) for key, item in value.items()
                 if key != "game_winners"}
