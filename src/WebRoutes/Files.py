@@ -8,7 +8,7 @@ from flask_cors import cross_origin
 from loguru import logger
 from werkzeug.exceptions import NotFound
 
-from ..core import LayoutCatalog, RenderAssets, WebAccess
+from ..core import LayoutCatalog, PreviewGuard, RenderAssets, WebAccess
 
 
 # Static files' MIME types by lower-case extension (no charset: werkzeug adds
@@ -131,12 +131,19 @@ def register(app, WebServer):
             is_build_static = lowered.startswith("web/build/static/")
             is_build_other = (
                 lowered.startswith("web/build/") and not is_build_static)
+            # A page for a design's preview frame gets the preview's script
+            # (core/PreviewGuard): what is sent is not the file, so no 304
+            # and no range of it.
+            is_guarded = (WebServer._from_preview() and PreviewGuard.Wanted(
+                filename, request.headers.get("Sec-Fetch-Dest")))
             # From the app's directory, the catalog's (LayoutCatalog.
             # AppDirectory), not the process's current one: an off-screen
             # render loads the page the catalog listed (ADR-007 D4).
             response = send_from_directory(
                 LayoutCatalog.AppDirectory(),
                 filename,
+                conditional=not is_guarded,
+                etag=not is_guarded,
                 as_attachment=lowered.endswith('.gz'),
                 mimetype=mimetype,
                 max_age=31536000 if is_build_static
@@ -157,6 +164,12 @@ def register(app, WebServer):
                 response.cache_control.no_cache = True
             if is_build_static:
                 response.cache_control.immutable = True
+            if is_guarded:
+                response.direct_passthrough = False
+                response.set_data(PreviewGuard.Add(response.get_data()))
+                response.headers.pop("Last-Modified", None)
+                response.headers.pop("Expires", None)
+                response.headers["Cache-Control"] = "no-store"
             return response
 
         except NotFound:

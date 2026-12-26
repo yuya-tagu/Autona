@@ -85,9 +85,12 @@ body {
   mix-blend-mode: screen;
   z-index: 3;
 }
+/* Opacity 0 while it waits out of sight: at opacity 1 its blend mode has the
+   browser redraw the page on every frame of that time as well. */
 @keyframes crew-shine {
-  0%, 70% { transform: translateX(-160%); }
-  100%    { transform: translateX(160%); }
+  0%, 70% { transform: translateX(-160%); opacity: 0; }
+  70.001% { transform: translateX(-160%); opacity: 1; }
+  100%    { transform: translateX(160%); opacity: 1; }
 }
 /* Stagger the sweep into a downward wave across each roster. */
 .crew-col .member:nth-child(2)::after { animation-delay: 0.12s; }

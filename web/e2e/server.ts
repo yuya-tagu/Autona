@@ -45,7 +45,10 @@ export async function previewOrigin(request: APIRequestContext): Promise<string>
 export async function keepLocal(page: Page) {
     const base = new URL(serverUrl("/"));
     const preview = new URL(await previewOrigin(page.request));
-    await page.route((url) => url.host !== base.host && url.host !== preview.host,
+    // The preview listener at either name of this PC (DesignPane's OTHER_NAME).
+    const previews = ["127.0.0.1", "localhost"].map(
+        (name) => `${name}:${preview.port}`);
+    await page.route((url) => url.host !== base.host && !previews.includes(url.host),
                      (route) => route.abort());
 }
 
