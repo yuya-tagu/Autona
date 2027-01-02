@@ -165,7 +165,9 @@ release は、ソースリポ `yuya-tagu/Autona` ではなく
    **親 Autona プロセス（PID）の完全終了を待つ**（= 全ファイルのロック解放）。
    `staging_prebuilt.marker` があれば展開をスキップ（**マーカー検査は zip 存在検査より
    前**が必須 — 差分DLでは zip が存在しない）。無ければ zip を staging に展開
-   （先頭 `Autona/` を strip・ZIP slip ガード）し、robocopy の 2 段で install ディレクトリへ反映する:
+   （先頭 `Autona/` を strip・ZIP slip ガード。`%TEMP%` は 8.3 形式（`RUNNER~1` など）のことがあるので、
+   `$Zip` と `$Staging` をロック検査の直後に長い名前にそろえ、比べる両側を同じ `$Staging` から作る。片側だけ展開されると全項目を捨てる。
+   `tests/test_apply_update_extract.py` が pin）し、robocopy の 2 段で install ディレクトリへ反映する:
    `_internal` は `/MIR`（リリースが 100% 所有。zip から外れたファイルは消える）、残りは `/E`（**`/PURGE` なし**・
    `_internal` は `/XD`）。`tests/test_apply_update_robocopy.py` が pin。新 `Autona.exe` を
    起動して zip/staging/自分自身を後始末
@@ -239,7 +241,8 @@ release は、ソースリポ `yuya-tagu/Autona` ではなく
   artifact（`release-windows`、30 日）に置く。**既定では公開しない**。手元の PC を使わずに配布 zip を作る経路
 - `smoke_release_zip.ps1` は zip の exe を実際に起動する: (1) 新規に展開して起動し、版・Web UI・最初のページの描画を確かめる
   (2) 直前のリリースに新しい zip の `apply_update.ps1` を当て、再起動した exe で同じことと、`_internal` がリリースと一致すること・
-  利用者のファイルが残ることを確かめる。画面の写しとログは artifact `smoke` に入る。更新ダイアログとダウンロード（Runbook 手順 9）・OBS・
+  利用者のファイルが残ることを確かめる（作業フォルダは与えられた `%TEMP%` の下に、そのままの書き方で作る。GitHub のランナーでは
+  8.3 形式）。画面の写しとログは artifact `smoke` に入る。更新ダイアログとダウンロード（Runbook 手順 9）・OBS・
   画面の見た目は対象外。起動中の Autona を止めるので、使用中の PC では実行しない
 - `publish` にチェックを入れて起動したときだけ public リポへ publish する。**要シークレット**: ソースリポの Actions secrets に
   `RELEASE_REPO_TOKEN`（`yuya-tagu/Autona-releases` への Contents:write 権限を持つ PAT）。ノートは版の番号だけになるので、

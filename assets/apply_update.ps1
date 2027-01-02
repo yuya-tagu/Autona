@@ -317,6 +317,14 @@ try {
     }
 
     Write-Log "helper started (pid $PID) for parent $ParentPid"
+    # %TEMP% can be an 8.3 path (C:\Users\RUNNER~1\...). GetFullPath expands
+    # the short name: every use of $Zip and $Staging from here on - the ZIP
+    # slip guard's comparison, the extraction, the deletes - spells them one
+    # way. What comes from $PSScriptRoot (lock, marker, self-delete) stays as
+    # given. In this try, so that a throw still puts the old version back, and
+    # after the lock check: a second helper must not get as far as a cleanup.
+    $Zip = [System.IO.Path]::GetFullPath($Zip)
+    $Staging = [System.IO.Path]::GetFullPath($Staging)
     Show-InstallWindow
 
     # 1) Wait for the old Autona process to fully exit so every file unlocks.
@@ -380,7 +388,8 @@ try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
         try {
-            $stagingFull = (Resolve-Path -LiteralPath $Staging).Path.TrimEnd('\') + '\'
+            # Both sides of the ZIP slip guard below start from this one path.
+            $stagingFull = $Staging.TrimEnd('\') + '\'
             $entryTotal = $archive.Entries.Count
             $entryIndex = 0
             foreach ($entry in $archive.Entries) {
@@ -400,7 +409,7 @@ try {
                 if ($name -notmatch '/') { continue }
                 $relative = $name.Substring($name.IndexOf('/') + 1)
                 if ([string]::IsNullOrEmpty($relative)) { continue }
-                $dest = Join-Path $Staging ($relative -replace '/', '\')
+                $dest = Join-Path $stagingFull ($relative -replace '/', '\')
                 # ZIP slip guard: reject any entry that resolves outside staging.
                 $destFull = [System.IO.Path]::GetFullPath($dest)
                 if (-not $destFull.StartsWith($stagingFull, [System.StringComparison]::OrdinalIgnoreCase)) {
