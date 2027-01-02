@@ -2398,17 +2398,12 @@ class StartGGDataProvider(TournamentDataProvider):
                     if _set.get("entrant1Score") == -1 or _set.get("entrant2Score") == -1:
                         continue
 
-                    playerToEntrant = {}
-
-                    playerToEntrant[id1[0]] = str(_set.get("slots", [{}])[
-                        0].get("entrant", {}).get("id"))
-                    playerToEntrant[id2[0]] = str(_set.get("slots", [{}])[
-                        1].get("entrant", {}).get("id"))
-
-                    winner = 0
+                    # id1's entrant: the set may list id2 first.
+                    id1Entrant = _set["slots"][0 if p1id == id1[0] else 1].get(
+                        "entrant", {}).get("id")
 
                     winner = 0 if str(_set.get("winnerId")
-                                      ) == playerToEntrant[p1id] else 1
+                                      ) == str(id1Entrant) else 1
 
                     score = [0, 0]
 
@@ -2420,10 +2415,7 @@ class StartGGDataProvider(TournamentDataProvider):
                             score = [_set.get("entrant2Score") if _set.get("entrant2Score") is not None else "0",
                                      _set.get("entrant1Score") if _set.get("entrant1Score") is not None else "0"]
                     else:
-                        if (p1id == id1[0] and winner == 0) or (p1id == id1[1] and winner == 1):
-                            score = ["W", "L"]
-                        else:
-                            score = ["L", "W"]
+                        score = ["W", "L"] if winner == 0 else ["L", "W"]
 
                     if inverted:
                         score.reverse()

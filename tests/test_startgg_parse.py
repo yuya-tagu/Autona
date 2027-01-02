@@ -2277,6 +2277,55 @@ class TestRecentSets:
         assert [line for line in errors
                 if "1 of 10 pages did not answer" in line]
 
+    @pytest.mark.parametrize("foundBy", ["10", "20"],
+                             ids=["player 1's events", "player 2's events"])
+    @pytest.mark.parametrize("slots", [(1, 2), (2, 1)],
+                             ids=["player 1 first", "player 2 first"])
+    @pytest.mark.parametrize("won", [1, 2],
+                             ids=["player 1 won", "player 2 won"])
+    def test_the_score_and_the_winner_name_the_same_side(
+            self, won, slots, foundBy):
+        """A set start.gg has no score for is a W and an L. They came out
+        the wrong way round when the player whose events were asked for was
+        in the second slot and had won, while `winner` was right."""
+        def startggSet(id_, scores):
+            return {
+                "id": id_, "fullRoundText": "Round 1",
+                "phaseGroup": {"displayIdentifier": "1",
+                               "phase": {"name": "Bracket"}},
+                # Entrant 101 is player 1, 102 player 2.
+                "slots": [{"entrant": {"id": 100 + player, "participants": [
+                    {"id": 1000 + player, "player": {"id": player}}]}}
+                    for player in slots],
+                "entrant1Score": scores and scores[slots[0]],
+                "entrant2Score": scores and scores[slots[1]],
+                "winnerId": 100 + won}
+
+        points = {won: 3, 3 - won: 1}
+        event = {"name": "E", "isOnline": False, "startAt": 100,
+                 "tournament": {"name": "T"},
+                 "sets": {"nodes": [startggSet("no score", None),
+                                    startggSet("scored", points)]}}
+
+        def answer(*_args, jsonParams, **_kwargs):
+            asked = jsonParams["variables"]
+            found = asked["uid1"] == foundBy and asked["page"] == 1
+            return {"data": {"user": {"events": {
+                "nodes": [event] if found else []}}}}
+
+        provider = _make_provider()
+        provider.QueryRequests = answer
+        answers = []
+        provider.GetRecentSets(
+            [1, 10], [2, 20], 1386,
+            types.SimpleNamespace(emit=answers.append), 7, None, None)
+
+        assert {s["id"]: (s["score"], s["winner"])
+                for s in answers[0]["sets"]} == {
+            "no score": (["W", "L"] if won == 1 else ["L", "W"], won - 1),
+            "scored": ([points[1], points[2]], won - 1)}
+
+
 class TestGetMatchNewApiNullAnswers:
     """A GraphQL error ({"data": null}) or a missing set is a quiet {}."""
 
