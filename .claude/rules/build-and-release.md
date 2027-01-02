@@ -166,7 +166,8 @@ release は、ソースリポ `yuya-tagu/Autona` ではなく
    `staging_prebuilt.marker` があれば展開をスキップ（**マーカー検査は zip 存在検査より
    前**が必須 — 差分DLでは zip が存在しない）。無ければ zip を staging に展開
    （先頭 `Autona/` を strip・ZIP slip ガード。`%TEMP%` は 8.3 形式（`RUNNER~1` など）のことがあるので、
-   `$Zip` と `$Staging` をロック検査の直後に長い名前にそろえ、比べる両側を同じ `$Staging` から作る。片側だけ展開されると全項目を捨てる。
+   `$Zip` と `$Staging` をロック検査の直後と、staging を作った直後に（まだ無いパスは展開されないことがある）長い名前にそろえ、
+   比べる両側を同じ `$Staging` から作る。片側だけ展開されると全項目を捨てる。
    `tests/test_apply_update_extract.py` が pin）し、robocopy の 2 段で install ディレクトリへ反映する:
    `_internal` は `/MIR`（リリースが 100% 所有。zip から外れたファイルは消える）、残りは `/E`（**`/PURGE` なし**・
    `_internal` は `/XD`）。`tests/test_apply_update_robocopy.py` が pin。新 `Autona.exe` を

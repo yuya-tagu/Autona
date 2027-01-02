@@ -6,8 +6,9 @@ two have to be spelled alike. %TEMP% can be an 8.3 path
 given (Resolve-Path) and the entry's from GetFullPath, which expands the short
 name. Every entry was rejected and the update failed with "staging has no
 Autona.exe" (the Build Release run of 2026-12-25). Now the helper expands -Zip
-and -Staging once, before it uses them, and builds both sides from that
-$Staging.
+and -Staging before it uses them, $Staging again once it has made that folder
+(a path that did not exist yet came back unexpanded), and builds both sides
+from that $Staging.
 
 The helper itself runs here, in Windows PowerShell, on folders under tmp_path
 given as a long path and as an 8.3 one: a full download, a diff download, and
@@ -221,6 +222,10 @@ def test_the_slip_guard_compares_paths_of_one_origin():
                 for name in ("Zip", "Staging")]
     assert helper.index("another update helper is already running") < min(expanded)
     assert max(expanded) < helper.index("\n    Show-InstallWindow")
+    # $Staging again between making the folder and building the guard's side.
+    made = helper.index("New-Item -ItemType Directory -Path $Staging ")
+    again = helper.index("$Staging = [System.IO.Path]::GetFullPath($Staging)", made)
+    assert again < helper.index("$stagingFull = ")
     start = helper.index("[System.IO.Compression.ZipFile]::OpenRead($Zip)")
     extraction = helper[start:helper.index("ExtractToFile(", start)]
     code = re.sub(r"(?m)^\s*#.*$", "", extraction)
