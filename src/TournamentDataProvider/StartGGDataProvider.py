@@ -2398,6 +2398,10 @@ class StartGGDataProvider(TournamentDataProvider):
                     if _set.get("entrant1Score") == -1 or _set.get("entrant2Score") == -1:
                         continue
 
+                    # Not decided yet (being played, or not started).
+                    if not _set.get("winnerId"):
+                        continue
+
                     # id1's entrant: the set may list id2 first.
                     id1Entrant = _set["slots"][0 if p1id == id1[0] else 1].get(
                         "entrant", {}).get("id")

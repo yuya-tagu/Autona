@@ -2325,6 +2325,33 @@ class TestRecentSets:
             "no score": (["W", "L"] if won == 1 else ["L", "W"], won - 1),
             "scored": ([points[1], points[2]], won - 1)}
 
+    @pytest.mark.parametrize("scores", [(None, None), (1, 2)],
+                             ids=["no score", "a score so far"])
+    def test_a_set_with_no_winner_yet_is_left_out(self, scores):
+        """A set still being played (or not started) has no winner. It was
+        listed, and counted, as player 1's win."""
+        def startggSet(id_, winnerId, scores):
+            return {
+                "id": id_, "winnerId": winnerId,
+                "slots": [{"entrant": {"id": 100 + player, "participants": [
+                    {"id": 1000 + player, "player": {"id": player}}]}}
+                    for player in (1, 2)],
+                "entrant1Score": scores[0], "entrant2Score": scores[1]}
+
+        event = {"name": "E", "startAt": 100, "sets": {"nodes": [
+            startggSet("playing", None, scores),
+            startggSet("decided", 102, (0, 3))]}}
+        provider = _make_provider()
+        provider.QueryRequests = lambda *a, **k: {
+            "data": {"user": {"events": {"nodes": [event]}}}}
+        answers = []
+        provider.GetRecentSets(
+            [1, 10], [2, 20], 1386,
+            types.SimpleNamespace(emit=answers.append), 7, None, None)
+
+        assert [(s["id"], s["winner"]) for s in answers[0]["sets"]] == [
+            ("decided", 1)]
+
 
 class TestGetMatchNewApiNullAnswers:
     """A GraphQL error ({"data": null}) or a missing set is a quiet {}."""
