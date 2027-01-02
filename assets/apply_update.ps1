@@ -317,6 +317,16 @@ try {
     }
 
     Write-Log "helper started (pid $PID) for parent $ParentPid"
+    # %TEMP% can be an 8.3 path (C:\Users\RUNNER~1\...). GetFullPath expands
+    # the short name of a path that exists, so that the ZIP slip guard's
+    # comparison, the extraction and the deletes spell $Zip and $Staging one
+    # way. A staging dir that does not exist yet came back unexpanded (seen on
+    # Windows CI): step 2 does it again once it has made the dir. What comes
+    # from $PSScriptRoot (lock, marker, self-delete) stays as given.
+    # In this try, so that a throw still puts the old version back, and after
+    # the lock check: a second helper must not get as far as a cleanup.
+    $Zip = [System.IO.Path]::GetFullPath($Zip)
+    $Staging = [System.IO.Path]::GetFullPath($Staging)
     Show-InstallWindow
 
     # 1) Wait for the old Autona process to fully exit so every file unlocks.
@@ -377,10 +387,13 @@ try {
         Set-Step "ファイルを展開しています..." 0
         if (Test-Path -LiteralPath $Staging) { Remove-Item -LiteralPath $Staging -Recurse -Force }
         New-Item -ItemType Directory -Path $Staging -Force | Out-Null
+        # Again, now that it exists (see the first one above).
+        $Staging = [System.IO.Path]::GetFullPath($Staging)
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
         try {
-            $stagingFull = (Resolve-Path -LiteralPath $Staging).Path.TrimEnd('\') + '\'
+            # Both sides of the ZIP slip guard below start from this one path.
+            $stagingFull = $Staging.TrimEnd('\') + '\'
             $entryTotal = $archive.Entries.Count
             $entryIndex = 0
             foreach ($entry in $archive.Entries) {
@@ -400,7 +413,7 @@ try {
                 if ($name -notmatch '/') { continue }
                 $relative = $name.Substring($name.IndexOf('/') + 1)
                 if ([string]::IsNullOrEmpty($relative)) { continue }
-                $dest = Join-Path $Staging ($relative -replace '/', '\')
+                $dest = Join-Path $stagingFull ($relative -replace '/', '\')
                 # ZIP slip guard: reject any entry that resolves outside staging.
                 $destFull = [System.IO.Path]::GetFullPath($dest)
                 if (-not $destFull.StartsWith($stagingFull, [System.StringComparison]::OrdinalIgnoreCase)) {

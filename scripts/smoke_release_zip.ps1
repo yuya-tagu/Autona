@@ -49,23 +49,25 @@ $ZipPath = (Resolve-Path $ZipPath).Path
 # What was checked: compare it with the digest GitHub shows for the asset.
 Write-Host "Checking $ZipPath, SHA-256 $((Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLower())"
 $version = (Get-Content (Join-Path $root "assets\versions.json") -Raw | ConvertFrom-Json).program
-New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-$OutDir = (Resolve-Path $OutDir).Path
-# Not %TEMP%: on GitHub's runners it is an 8.3 path (C:\Users\RUNNER~1\...),
-# and apply_update.ps1's ZIP-slip guard then rejects every entry -- it
-# compares the staging path as given with GetFullPath's, which expands the
-# short name. A user's %TEMP% can be one too: that is the helper's to fix,
-# and is not checked here.
-$scratch = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $root }
-$work = Join-Path $scratch ("autona_smoke_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
-New-Item -ItemType Directory -Path (Join-Path $work "temp") | Out-Null
-# The app and the helper started below meet in %TEMP%\autona_update.
-$env:TEMP = Join-Path $work "temp"
-$env:TMP = $env:TEMP
-
 if (Get-Process -Name "Autona" -ErrorAction SilentlyContinue) {
     throw "Autona is running. This script ends the Autona it starts; close yours first."
 }
+
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+$OutDir = (Resolve-Path $OutDir).Path
+# The two unpacked releases. Only the updater's work folder (a copy of the
+# zip, and staging) goes under %TEMP%, below.
+$scratch = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $root }
+$work = Join-Path $scratch ("autona_smoke_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Path $work | Out-Null
+# The app and the helper started below meet in %TEMP%\autona_update. Their
+# %TEMP% is a folder of our own under the one given, spelled as it is given:
+# on GitHub's runners that is an 8.3 path (C:\Users\RUNNER~1\...), as a
+# user's can be, and the update has to work there. Do not expand it.
+$temp = Join-Path $env:TEMP (Split-Path $work -Leaf)
+New-Item -ItemType Directory -Path $temp | Out-Null
+$env:TEMP = $temp
+$env:TMP = $temp
 
 function Save-Evidence([string]$label, [string]$app) {
     try {
@@ -222,4 +224,7 @@ try {
 } finally {
     Get-Process -Name "Autona" -ErrorAction SilentlyContinue | Stop-Process -Force
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    # The helper's own clean-up may be deleting in here at the same time, and
+    # leftovers must not fail a check that passed.
+    try { [System.IO.Directory]::Delete($temp, $true) } catch {}
 }
